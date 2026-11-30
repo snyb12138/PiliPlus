@@ -394,9 +394,10 @@ class HeaderControlState extends State<HeaderControl>
       } finally {
         frame.dispose();
       }
-      if (image == null || !isSameVideo()) return;
+      final croppedImage = image;
+      if (croppedImage == null || !isSameVideo()) return;
       final route = MaterialPageRoute<void>(
-        builder: (_) => PlayerImageSearchWebPage(image: image),
+        builder: (_) => PlayerImageSearchWebPage(image: croppedImage),
       );
       await navigator.push(route);
       await route.completed;
