@@ -4,10 +4,13 @@ import 'dart:typed_data' show Uint8List;
 import 'dart:ui' as ui;
 
 import 'package:PiliPlus/main.dart' show webViewEnvironment;
+import 'package:PiliPlus/pages/video/widgets/player_image_search_diagnostics.dart';
+import 'package:PiliPlus/pages/video/widgets/player_image_search_handoff.dart';
 import 'package:PiliPlus/pages/video/widgets/player_image_search_policy.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -228,6 +231,121 @@ class PlayerImageSearchWebPage extends StatefulWidget {
 
 class _SearchWebPageState extends State<PlayerImageSearchWebPage> {
   bool _saving = false;
+  InAppWebViewController? _controller;
+  bool _homeReady = false;
+  bool _attaching = false;
+  bool _attached = false;
+  bool _diagnosticsActive = false;
+  bool _diagnosticsBusy = false;
+
+  bool _isHome(WebUri? url) {
+    final uri = url?.uriValue;
+    return uri != null &&
+        isImageSearchOrigin(uri) &&
+        (uri.path == '/' || uri.path.isEmpty);
+  }
+
+  void _onLoadStop(InAppWebViewController controller, WebUri? url) {
+    if (!mounted) return;
+    // SOUTUBot may start uploading immediately when the file input changes.
+    // Loading the page only enables the button, and never passes image bytes.
+    setState(() => _homeReady = _isHome(url));
+  }
+
+  Future<void> _sendCrop() async {
+    final controller = _controller;
+    if (controller == null ||
+        !_homeReady ||
+        _attaching ||
+        _attached ||
+        _diagnosticsBusy) {
+      return;
+    }
+    setState(() => _attaching = true);
+    try {
+      if (!_isHome(await controller.getUrl()) || !mounted || !_homeReady)
+        return;
+      final source = imageSearchHandoffScript(widget.image);
+      if (source == null) {
+        _message('无法带入此图片，可保存裁剪图后在网页中选取。');
+        return;
+      }
+      final result = await controller.evaluateJavascript(source: source);
+      if (mounted) {
+        if (result == true || result == 'true') {
+          setState(() => _attached = true);
+        } else {
+          _message('未能带入图片，请使用网页中已有的图片，或保存裁剪图后手动选择。');
+        }
+      }
+    } catch (error) {
+      debugPrint('Player image search handoff: ${error.runtimeType}');
+      if (mounted) _message('未能带入图片，可保存裁剪图后手动选择。');
+    } finally {
+      if (mounted) setState(() => _attaching = false);
+    }
+  }
+
+  Future<void> _runDiagnostics(_SearchDiagnosticAction action) async {
+    final controller = _controller;
+    if (controller == null || _diagnosticsBusy) return;
+    setState(() => _diagnosticsBusy = true);
+    try {
+      switch (action) {
+        case _SearchDiagnosticAction.start:
+          final ready = await controller.evaluateJavascript(
+            source: imageSearchDiagnosticsStart,
+          );
+          if (!mounted) return;
+          setState(() => _diagnosticsActive = ready == true || ready == 'true');
+          _message(_diagnosticsActive ? '测速已开启，请开始一次新搜索。' : '请等搜图首页加载完成再开启测速。');
+        case _SearchDiagnosticAction.read:
+          final result = await controller.evaluateJavascript(
+            source: imageSearchDiagnosticsRead,
+          );
+          if (!mounted) return;
+          final report = imageSearchDiagnosticsReport(result);
+          if (report == null) {
+            setState(() => _diagnosticsActive = false);
+            _message('当前没有测速记录，可返回搜图首页再试。');
+          } else {
+            await showDialog<void>(
+              context: context,
+              builder: (dialogContext) => AlertDialog(
+                title: const Text('搜图测速诊断'),
+                content: SingleChildScrollView(child: SelectableText(report)),
+                actions: [
+                  TextButton(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: report));
+                      if (dialogContext.mounted) Navigator.pop(dialogContext);
+                      if (mounted) _message('已复制测速数据');
+                    },
+                    child: const Text('复制测速数据'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('关闭'),
+                  ),
+                ],
+              ),
+            );
+          }
+        case _SearchDiagnosticAction.stop:
+          await controller.evaluateJavascript(
+            source: imageSearchDiagnosticsStop,
+          );
+          if (!mounted) return;
+          setState(() => _diagnosticsActive = false);
+          _message('测速已关闭，当前记录已清除。');
+      }
+    } catch (error) {
+      debugPrint('Player image search diagnostics: ${error.runtimeType}');
+      if (mounted) _message('无法切换或读取测速诊断。');
+    } finally {
+      if (mounted) setState(() => _diagnosticsBusy = false);
+    }
+  }
 
   Future<void> _save() async {
     if (_saving) return;
@@ -277,20 +395,75 @@ class _SearchWebPageState extends State<PlayerImageSearchWebPage> {
           icon: const Icon(Icons.open_in_new),
           onPressed: _openBrowser,
         ),
+        PopupMenuButton<_SearchDiagnosticAction>(
+          tooltip: '搜图测速诊断（临时）',
+          icon: Icon(_diagnosticsActive ? Icons.speed : Icons.timer_outlined),
+          enabled: _controller != null && !_diagnosticsBusy && !_attaching,
+          onSelected: _runDiagnostics,
+          itemBuilder: (_) => [
+            if (!_diagnosticsActive)
+              const PopupMenuItem(
+                value: _SearchDiagnosticAction.start,
+                child: Text('开启测速'),
+              )
+            else ...[
+              const PopupMenuItem(
+                value: _SearchDiagnosticAction.read,
+                child: Text('查看测速结果'),
+              ),
+              const PopupMenuItem(
+                value: _SearchDiagnosticAction.stop,
+                child: Text('关闭并清除测速'),
+              ),
+            ],
+          ],
+        ),
       ],
     ),
     body: SafeArea(
       child: Column(
         children: [
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Text('先保存裁剪图，再到网页中选择并提交；应用不会自动上传。'),
-          ),
+          if (!_attached)
+            ListTile(
+              leading: SizedBox(
+                width: 66,
+                child: Image.memory(
+                  widget.image,
+                  fit: BoxFit.contain,
+                  cacheWidth: 165,
+                ),
+              ),
+              title: const Text('本次裁剪图'),
+              subtitle: const Text('点击后将截图交给 SOUTUBot 搜索。'),
+              trailing: FilledButton(
+                onPressed: _homeReady && !_attaching && !_diagnosticsBusy
+                    ? _sendCrop
+                    : null,
+                child: Text(_attaching ? '正在带图…' : '开始搜索'),
+              ),
+            )
+          else
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              child: Text('已带入裁剪图。若网页未自动搜索，请使用网页的「开始搜索」。'),
+            ),
           Expanded(
             child: Platform.isWindows && webViewEnvironment == null
                 ? const Center(child: Text('未找到 WebView2，可用右上角按钮打开系统浏览器。'))
                 : InAppWebView(
                     webViewEnvironment: webViewEnvironment,
+                    onWebViewCreated: (controller) {
+                      if (mounted) setState(() => _controller = controller);
+                    },
+                    onLoadStart: (_, _) {
+                      if (mounted && (_homeReady || _diagnosticsActive)) {
+                        setState(() {
+                          _homeReady = false;
+                          _diagnosticsActive = false;
+                        });
+                      }
+                    },
+                    onLoadStop: _onLoadStop,
                     initialUrlRequest: URLRequest(
                       url: WebUri.uri(playerImageSearchUri),
                     ),
@@ -318,3 +491,5 @@ class _SearchWebPageState extends State<PlayerImageSearchWebPage> {
     ),
   );
 }
+
+enum _SearchDiagnosticAction { start, read, stop }
