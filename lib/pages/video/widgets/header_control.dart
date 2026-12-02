@@ -33,6 +33,7 @@ import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/action_item.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/menu_row.dart';
 import 'package:PiliPlus/pages/video/widgets/header_mixin.dart';
+import 'package:PiliPlus/pages/video/widgets/player_image_search.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
@@ -346,6 +347,76 @@ class HeaderControlState extends State<HeaderControl>
 
   Box setting = GStorage.setting;
 
+  bool _imageSearchOpen = false;
+  bool get _canSearchImage =>
+      (Platform.isAndroid || Platform.isWindows) &&
+      !plPlayerController.isPipMode;
+  bool get _showImageSearchButton =>
+      _canSearchImage && MediaQuery.sizeOf(context).width >= 600;
+
+  Future<void> _searchVideoFrame() async {
+    if (!mounted || _imageSearchOpen || !_canSearchImage) return;
+    final controller = plPlayerController;
+    final player = controller.videoPlayerController;
+    if (player == null) {
+      SmartDialog.showToast('视频尚未准备好');
+      return;
+    }
+    final navigator = Navigator.of(context);
+    final sourceRoute = ModalRoute.of(context);
+    final cid = controller.cid;
+    final wasPlaying = player.state.playing;
+    bool isSameVideo() =>
+        mounted &&
+        navigator.mounted &&
+        sourceRoute?.isCurrent == true &&
+        controller.cid == cid &&
+        identical(controller.videoPlayerController, player);
+
+    _imageSearchOpen = true;
+    try {
+      if (wasPlaying) await controller.pause();
+      if (!isSameVideo()) return;
+      final frame = await player.screenshot();
+      if (frame == null) {
+        if (isSameVideo()) SmartDialog.showToast('截取视频画面失败');
+        return;
+      }
+      final Uint8List? image;
+      try {
+        if (!isSameVideo()) return;
+        final route = MaterialPageRoute<Uint8List>(
+          builder: (_) => PlayerImageSearchCropPage(frame: frame),
+        );
+        image = await navigator.push(route);
+        // The outgoing crop page can still paint the frame during its exit.
+        await route.completed;
+      } finally {
+        frame.dispose();
+      }
+      final croppedImage = image;
+      if (croppedImage == null || !isSameVideo()) return;
+      final route = MaterialPageRoute<void>(
+        builder: (_) => PlayerImageSearchWebPage(image: croppedImage),
+      );
+      await navigator.push(route);
+      await route.completed;
+    } catch (error) {
+      debugPrint('Player image search: ${error.runtimeType}');
+      if (isSameVideo()) SmartDialog.showToast('无法打开截图搜图');
+    } finally {
+      try {
+        if (wasPlaying && isSameVideo() && !player.state.playing) {
+          await controller.play(hideControls: false);
+        }
+      } catch (error) {
+        debugPrint('Player image search resume: ${error.runtimeType}');
+      } finally {
+        _imageSearchOpen = false;
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -373,6 +444,16 @@ class HeaderControlState extends State<HeaderControl>
             child: ListView(
               padding: const EdgeInsets.symmetric(vertical: 14),
               children: [
+                if (_canSearchImage && !_showImageSearchButton)
+                  ListTile(
+                    dense: true,
+                    leading: const Icon(Icons.image_search, size: 20),
+                    title: const Text('以图找来源', style: titleStyle),
+                    onTap: () {
+                      Get.back();
+                      _searchVideoFrame();
+                    },
+                  ),
                 ListTile(
                   dense: true,
                   onTap: () {
@@ -1898,6 +1979,21 @@ class HeaderControlState extends State<HeaderControl>
                       },
                       icon: const Icon(
                         Icons.picture_in_picture_outlined,
+                        size: 19,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                if (_showImageSearchButton)
+                  SizedBox(
+                    width: btnWidth,
+                    height: btnHeight,
+                    child: IconButton(
+                      tooltip: '以图找来源',
+                      style: btnStyle,
+                      onPressed: _searchVideoFrame,
+                      icon: const Icon(
+                        Icons.image_search,
                         size: 19,
                         color: Colors.white,
                       ),

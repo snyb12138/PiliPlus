@@ -141,28 +141,36 @@ class _ReplyNumberSearchDialogState extends State<_ReplyNumberSearchDialog> {
     }
   }
 
-  void _review(ReplyNumberComment comment, String number) {
+  void _review(ReplyNumberComment comment, String query, JmReadingKind kind) {
     if (_busy) setState(() => _pause = true);
+    final source = widget.type == 1
+        ? JmCommentSource(
+            aid: widget.oid.toString(),
+            rootId: comment.rootId,
+            replyId: comment.id,
+            excerpt: String.fromCharCodes(comment.message.runes.take(240)),
+          )
+        : null;
     showDialog<void>(
       context: context,
-      builder: (_) => _JmNumberDialog(
-        original: comment.message,
-        initialIds: [number],
-        source: widget.type == 1
-            ? JmCommentSource(
-                aid: widget.oid.toString(),
-                rootId: comment.rootId,
-                replyId: comment.id,
-                excerpt: String.fromCharCodes(comment.message.runes.take(240)),
-              )
-            : null,
-      ),
+      builder: (_) => switch (kind) {
+        JmReadingKind.id => _JmNumberDialog(
+          original: comment.message,
+          initialIds: [query],
+          source: source,
+        ),
+        JmReadingKind.title => JmTitleReview(
+          original: comment.message,
+          initial: query,
+          source: source,
+        ),
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('评论编号候选'),
+    title: const Text('评论编号 / 日文候选'),
     content: SizedBox(
       width: 430,
       height: 390,
@@ -185,22 +193,23 @@ class _ReplyNumberSearchDialogState extends State<_ReplyNumberSearchDialog> {
           const SizedBox(height: 8),
           Expanded(
             child: _scan.candidates.isEmpty
-                ? const Center(child: Text('暂无 5 位及以上的数字候选'))
+                ? const Center(child: Text('暂无 5 位及以上的数字或含假名的日文候选'))
                 : ListView.builder(
                     itemCount: _scan.candidates.length,
                     itemBuilder: (_, index) {
-                      final (:comment, :number) = _scan.candidates[index];
+                      final (:comment, :query, :kind) = _scan.candidates[index];
+                      final label = kind == JmReadingKind.id ? '编号' : '日文';
                       return ListTile(
-                        title: Text(number),
+                        title: Text(query),
                         subtitle: Text(
-                          '${comment.id == comment.rootId ? '主楼' : '楼中楼'} · ${comment.message}',
+                          '$label · ${comment.id == comment.rootId ? '主楼' : '楼中楼'} · ${comment.message}',
                           maxLines: 3,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        onTap: () => _review(comment, number),
+                        onTap: () => _review(comment, query, kind),
                         trailing: IconButton(
                           tooltip: '复制候选',
-                          onPressed: () => Utils.copyText(number),
+                          onPressed: () => Utils.copyText(query),
                           icon: const Icon(Icons.copy_outlined),
                         ),
                       );
@@ -232,10 +241,7 @@ class _ReplyNumberSearchDialogState extends State<_ReplyNumberSearchDialog> {
           child: const Text('暂停'),
         )
       else if (_scan.hasMore)
-        FilledButton(
-          onPressed: _run,
-          child: Text(_failed ? '重试' : '继续搜索'),
-        ),
+        FilledButton(onPressed: _run, child: Text(_failed ? '重试' : '继续搜索')),
     ],
   );
 }

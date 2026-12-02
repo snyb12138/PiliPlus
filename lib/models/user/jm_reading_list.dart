@@ -1,7 +1,12 @@
 import 'dart:convert';
 
+enum JmReadingKind { id, title }
+
 abstract final class JmReadingList {
   static final _digits = RegExp(r'[0-9]+');
+  static final _kana = RegExp(r'[\u3041-\u309f\u30a1-\u30ff\uff66-\uff9f]');
+  static final _quoted = RegExp(r'「([^」]+)」|『([^』]+)』|《([^》]+)》|【([^】]+)】');
+  static final _control = RegExp(r'[\x00-\x1f\x7f\u2028\u2029]');
 
   static String _normalizeDigits(String text) => String.fromCharCodes(
     text.runes.map(
@@ -35,46 +40,112 @@ abstract final class JmReadingList {
     }.toList();
   }
 
-  static String encodeShare(Iterable<JmReadingEntry> entries, DateTime now) =>
-      const JsonEncoder.withIndent('  ').convert({
-        'type': 'jm-lite-favorites',
-        'version': 1,
-        'exportedAt': now.toUtc().toIso8601String(),
-        'comicIds': [for (final entry in entries) entry.id],
-      });
+  static String? normalizeTitle(String text) {
+    final title = text.trim();
+    return title.isNotEmpty &&
+            title.runes.length <= 256 &&
+            !_control.hasMatch(title)
+        ? title
+        : null;
+  }
+
+  /// Kana gives a tentative signal; titles still require manual confirmation.
+  static Iterable<String> japaneseSearchCandidates(String comment) sync* {
+    final seen = <String>{};
+    for (final line in const LineSplitter().convert(comment)) {
+      final quoted = [
+        for (final match in _quoted.allMatches(line))
+          for (var i = 1; i <= 4; i++)
+            if (match.group(i) case final value? when _kana.hasMatch(value))
+              value,
+      ];
+      for (final candidate in quoted.isEmpty ? [line] : quoted) {
+        if (!_kana.hasMatch(candidate) || candidate.contains('://')) continue;
+        if (normalizeTitle(candidate) case final title?) {
+          if (seen.add(title.toLowerCase())) yield title;
+        }
+      }
+    }
+  }
+
+  static String encodeShare(Iterable<JmReadingEntry> entries, DateTime now) {
+    final ids = <String>[];
+    final titles = <String>[];
+    for (final entry in entries) {
+      (entry.kind == JmReadingKind.id ? ids : titles).add(entry.query);
+    }
+    return const JsonEncoder.withIndent('  ').convert({
+      'type': 'jm-lite-favorites',
+      'version': 1,
+      'exportedAt': now.toUtc().toIso8601String(),
+      'comicIds': ids,
+      if (titles.isNotEmpty) 'comicTitles': titles,
+    });
+  }
 
   static List<JmReadingEntry> add(
     List<JmReadingEntry> entries,
     Iterable<String> ids,
     JmCommentSource source,
+  ) => _merge(entries, ids.map((id) => JmReadingEntry(id, [source])));
+
+  static List<JmReadingEntry> addTitle(
+    List<JmReadingEntry> entries,
+    String title, [
+    JmCommentSource? source,
+  ]) => _merge(entries, [
+    if (normalizeTitle(title) case final value?)
+      JmReadingEntry.title(value, [?source]),
+  ]);
+
+  static List<JmReadingEntry> _merge(
+    List<JmReadingEntry> entries,
+    Iterable<JmReadingEntry> incoming,
   ) {
-    final byId = {for (final entry in entries) entry.id: entry};
-    for (final id in ids) {
-      final current = byId[id];
+    final byKey = {for (final entry in entries) entry.key: entry};
+    for (final entry in incoming) {
+      final current = byKey[entry.key];
       if (current == null) {
-        byId[id] = JmReadingEntry(id, [source]);
-      } else if (!current.sources.any((item) => item.key == source.key)) {
-        byId[id] = JmReadingEntry(id, [...current.sources, source]);
+        byKey[entry.key] = entry;
+      } else {
+        byKey[entry.key] = current.withSources([
+          ...current.sources,
+          for (final source in entry.sources)
+            if (!current.sources.any((item) => item.key == source.key)) source,
+        ]);
       }
     }
-    return byId.values.toList();
+    return byKey.values.toList();
   }
 }
 
 class JmReadingEntry {
-  const JmReadingEntry(this.id, this.sources);
-  final String id;
+  const JmReadingEntry(this.query, this.sources) : kind = JmReadingKind.id;
+  const JmReadingEntry.title(this.query, this.sources)
+    : kind = JmReadingKind.title;
+  final String query;
+  final JmReadingKind kind;
   final List<JmCommentSource> sources;
 
-  factory JmReadingEntry.fromJson(Map<String, dynamic> json) => JmReadingEntry(
-    json['id'] as String,
-    (json['sources'] as List)
+  (JmReadingKind, String) get key => (kind, query.toLowerCase());
+
+  JmReadingEntry withSources(List<JmCommentSource> sources) =>
+      kind == JmReadingKind.id
+      ? JmReadingEntry(query, sources)
+      : JmReadingEntry.title(query, sources);
+
+  factory JmReadingEntry.fromJson(Map<String, dynamic> json) {
+    final sources = (json['sources'] as List)
         .map((item) => JmCommentSource.fromJson(item as Map<String, dynamic>))
-        .toList(),
-  );
+        .toList();
+    if (json['title'] case final String title) {
+      return JmReadingEntry.title(title, sources);
+    }
+    return JmReadingEntry(json['id'] as String, sources);
+  }
 
   Map<String, dynamic> toJson() => {
-    'id': id,
+    if (kind == JmReadingKind.id) 'id': query else 'title': query,
     'sources': [for (final source in sources) source.toJson()],
   };
 }
