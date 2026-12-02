@@ -3,6 +3,7 @@ import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/models/user/video_purify.dart';
 import 'package:PiliPlus/pages/video_purify/controller.dart';
 import 'package:PiliPlus/pages/video_purify/jm_reading_list_page.dart';
+import 'package:PiliPlus/pages/video_purify/up_categories_page.dart';
 import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -99,6 +100,14 @@ class _VideoPurifyPageState extends State<VideoPurifyPage> {
         padding: EdgeInsets.only(bottom: padding.bottom + 32),
         children: [
           const JmReadingListTile(),
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.folder_outlined),
+            title: const Text('UP 主分类名单'),
+            subtitle: const Text('管理分类与成员，导出带屏蔽状态的名单'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => openUpCategories(context),
+          ),
           const Divider(height: 1),
           const ListTile(
             leading: Icon(Icons.privacy_tip_outlined),

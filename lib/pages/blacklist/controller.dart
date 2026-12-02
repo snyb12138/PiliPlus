@@ -31,34 +31,13 @@ class BlackListController
   /// 拉取账号侧完整在线黑名单，并与本地投稿过滤名单合并后导出。
   Future<Set<int>> collectAllBlackMidsForExport() async {
     final mids = Set<int>.of(blackMids);
-    if (!Accounts.main.isLogin) return mids;
-
-    var loaded = 0;
-    int? total;
-    for (var pn = 1; pn <= 1000; pn++) {
-      final result = await BlackHttp.blackList(pn: pn);
-      if (result case Success(:final response)) {
-        final items = response.list ?? const <BlackListItem>[];
-        mids.addAll(
-          items.map((item) => item.mid).whereType<int>().where((mid) => mid > 0),
-        );
-        loaded += items.length;
-        total = response.total ?? total;
-        if (items.isEmpty && total != null && loaded < total) {
-          throw StateError('在线黑名单数量异常，已读取 $loaded/$total 项');
-        }
-        if (items.isEmpty || (total != null && loaded >= total)) {
-          blackMids.addAll(mids);
-          Pref.blackMids = blackMids;
-          return mids;
-        }
-      } else {
-        throw StateError(result.toString());
-      }
+    final onlineMids = await BlackHttp.collectOnlineBlackMids();
+    if (onlineMids != null) {
+      mids.addAll(onlineMids);
+      blackMids.addAll(mids);
+      Pref.blackMids = blackMids;
     }
-
-    final progress = total == null ? '$loaded 项' : '$loaded/$total 项';
-    throw StateError('在线黑名单分页超过安全上限，已读取 $progress');
+    return mids;
   }
 
   @override
