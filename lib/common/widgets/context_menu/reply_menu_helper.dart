@@ -12,6 +12,33 @@ void showReplyCopyDialog(
   bool showEmote = false;
   String? selection;
 
+  JmCommentSource? sourceFor(String text) => videoAid == null
+      ? null
+      : JmCommentSource(
+          aid: videoAid,
+          rootId: rootReplyId,
+          replyId: replyId,
+          excerpt: String.fromCharCodes(text.trim().runes.take(240)),
+          videoTitle: videoTitle,
+        );
+
+  void reviewTitle(BuildContext context, String? text) {
+    if (showEmote ||
+        text == null ||
+        JmReadingList.normalizeTitle(text) == null) {
+      SmartDialog.showToast('请先选中一段单行漫画名');
+      return;
+    }
+    showDialog<void>(
+      context: context,
+      builder: (_) => JmTitleReview(
+        initial: text.trim(),
+        original: message,
+        source: sourceFor(text),
+      ),
+    );
+  }
+
   void extract(BuildContext context, String? text) {
     if (showEmote || text == null || text.trim().isEmpty) {
       SmartDialog.showToast('请先长按原文，选中含编号的文字');
@@ -27,15 +54,7 @@ void showReplyCopyDialog(
       builder: (_) => _JmNumberDialog(
         original: message,
         initialIds: ids,
-        source: videoAid == null
-            ? null
-            : JmCommentSource(
-                aid: videoAid,
-                rootId: rootReplyId,
-                replyId: replyId,
-                excerpt: String.fromCharCodes(text.trim().runes.take(240)),
-                videoTitle: videoTitle,
-              ),
+        source: sourceFor(text),
       ),
     );
   }
@@ -67,6 +86,18 @@ void showReplyCopyDialog(
             state.addLaunchMenuIfNeeded(buttonItems, index: 4);
             final selectedText = state.selectedText;
             if (state.isUncollapsed && selectedText != null) {
+              if (!showEmote &&
+                  JmReadingList.normalizeTitle(selectedText) != null) {
+                buttonItems.add(
+                  ContextMenuButtonItem(
+                    label: '作为漫画名',
+                    onPressed: () {
+                      state.hideAndClear();
+                      reviewTitle(context, selectedText);
+                    },
+                  ),
+                );
+              }
               if (!showEmote &&
                   JmReadingList.extractSelectionIds(selectedText).isNotEmpty) {
                 buttonItems.add(
@@ -161,12 +192,18 @@ void showReplyCopyDialog(
               ),
               const SizedBox(height: 8),
               SelectionContainer.disabled(
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: TextButton(
-                    onPressed: () => extract(context, selection),
-                    child: const Text('提取编号'),
-                  ),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => reviewTitle(context, selection),
+                      child: const Text('作为漫画名'),
+                    ),
+                    TextButton(
+                      onPressed: () => extract(context, selection),
+                      child: const Text('提取编号'),
+                    ),
+                  ],
                 ),
               ),
             ],

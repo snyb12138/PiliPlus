@@ -1,5 +1,8 @@
+import 'dart:convert';
+
 import 'package:PiliPlus/models/user/jm_reading_list.dart';
 import 'package:PiliPlus/models/user/reply_number_scan.dart';
+import 'package:PiliPlus/pages/video/widgets/player_image_search_policy.dart';
 
 /// Runs without Flutter as well as through the test harness.
 Future<void> main() async {
@@ -35,6 +38,18 @@ Future<void> main() async {
     JmReadingList.extractIds('123456789').isEmpty,
     'do not import a truncated candidate',
   );
+  check(
+    JmReadingList.japaneseSearchCandidates(
+          '推荐「雨の図書館」\n「雨の図書館」\n正常中文\nhttps://example.com/あ',
+        ).single ==
+        '雨の図書館',
+    'quoted Japanese title, duplicates and URL rejection',
+  );
+  check(
+    JmReadingList.normalizeTitle('銀河鉄道') == '銀河鉄道' &&
+        JmReadingList.normalizeTitle('雨\n図書館') == null,
+    'manual kanji titles and multiline rejection',
+  );
 
   const preview = ReplyNumberComment(
     id: '11',
@@ -56,7 +71,7 @@ Future<void> main() async {
   const folded = ReplyNumberComment(
     id: '13',
     rootId: '1',
-    message: '折叠 1 23 45',
+    message: '折叠 1 23 45「雨の図書館」',
   );
   final scan = ReplyNumberScan(startRootId: '1');
   final calls = <ReplyNumberCursor>[];
@@ -91,12 +106,14 @@ Future<void> main() async {
   );
   check(scan.scanned == 4, 'comments deduped');
   check(
-    scan.candidates.map((item) => item.comment.id).join(',') == '11,12,13',
+    scan.candidates.map((item) => item.comment.id).join(',') == '11,12,13,13',
     'preview, next page and folded replies',
   );
   check(
-    scan.candidates.last.comment.rootId == '1' &&
-        scan.candidates.last.number == '12345',
+    scan.candidates[2].comment.rootId == '1' &&
+        scan.candidates[2].query == '12345' &&
+        scan.candidates.last.kind == JmReadingKind.title &&
+        scan.candidates.last.query == '雨の図書館',
     'root retained and 5-digit fold candidate',
   );
 
@@ -113,5 +130,34 @@ Future<void> main() async {
   check(
     !retryScan.hasMore && retryScan.skippedPages == 1,
     'skipped pages remain visible',
+  );
+  const entries = [
+    JmReadingEntry('123456', []),
+    JmReadingEntry.title('雨の図書館', []),
+    JmReadingEntry.title('銀河鉄道', []),
+  ];
+  final share = jsonDecode(
+    JmReadingList.encodeShare(entries, DateTime.utc(2026)),
+  ) as Map<String, dynamic>;
+  check(
+    share['type'] == 'jm-lite-favorites' &&
+        share['version'] == 1 &&
+        (share['comicIds'] as List).single == '123456' &&
+        (share['comicTitles'] as List).join(',') == '雨の図書館,銀河鉄道' &&
+        !share.containsKey('sources'),
+    'mixed share fields and no provenance in the export',
+  );
+  final selection = jsonEncode({
+    'origin': 'https://soutubot.moe',
+    'selection': ' 雨の図書館 ',
+  });
+  check(
+    imageSearchSelection(jsonEncode(selection)) == '雨の図書館' &&
+        imageSearchSelection({
+              'origin': 'https://soutubot.moe.example.org',
+              'selection': 'wrong origin',
+            }) ==
+            null,
+    'WebView encoding and origin guard',
   );
 }

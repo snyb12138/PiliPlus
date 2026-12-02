@@ -38,7 +38,8 @@ class ReplyNumberScan {
   final _pending = Queue<ReplyNumberCursor>();
   final _scheduled = <ReplyNumberCursor>{};
   final _seen = <String>{};
-  final candidates = <({ReplyNumberComment comment, String number})>[];
+  final candidates =
+      <({ReplyNumberComment comment, JmReadingKind kind, String query})>[];
   int get scanned => _seen.length;
   bool get hasMore => _pending.isNotEmpty;
   int skippedPages = 0;
@@ -60,7 +61,22 @@ class ReplyNumberScan {
   void _visit(ReplyNumberComment comment) {
     if (_seen.add(comment.id)) {
       final number = JmReadingList.assembleSearchCandidate(comment.message);
-      if (number != null) candidates.add((comment: comment, number: number));
+      if (number != null) {
+        candidates.add((
+          comment: comment,
+          kind: JmReadingKind.id,
+          query: number,
+        ));
+      }
+      for (final title in JmReadingList.japaneseSearchCandidates(
+        comment.message,
+      )) {
+        candidates.add((
+          comment: comment,
+          kind: JmReadingKind.title,
+          query: title,
+        ));
+      }
     }
     if (comment.id == comment.rootId &&
         (comment.hasReplies || comment.replies.isNotEmpty)) {

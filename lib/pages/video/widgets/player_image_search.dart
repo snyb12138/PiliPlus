@@ -3,7 +3,9 @@ import 'dart:math' as math;
 import 'dart:typed_data' show Uint8List;
 import 'dart:ui' as ui;
 
+import 'package:PiliPlus/common/widgets/dialog/jm_title_review.dart';
 import 'package:PiliPlus/main.dart' show webViewEnvironment;
+import 'package:PiliPlus/models/user/jm_reading_list.dart';
 import 'package:PiliPlus/pages/video/widgets/player_image_search_diagnostics.dart';
 import 'package:PiliPlus/pages/video/widgets/player_image_search_handoff.dart';
 import 'package:PiliPlus/pages/video/widgets/player_image_search_policy.dart';
@@ -237,6 +239,7 @@ class _SearchWebPageState extends State<PlayerImageSearchWebPage> {
   bool _attached = false;
   bool _diagnosticsActive = false;
   bool _diagnosticsBusy = false;
+  bool _reviewingTitle = false;
 
   bool _isHome(WebUri? url) {
     final uri = url?.uriValue;
@@ -377,6 +380,38 @@ class _SearchWebPageState extends State<PlayerImageSearchWebPage> {
     if (mounted) _message('无法打开系统浏览器');
   }
 
+  Future<void> _reviewTitle() async {
+    if (_reviewingTitle) return;
+    setState(() => _reviewingTitle = true);
+    String? selected;
+    try {
+      final controller = _controller;
+      if (controller != null &&
+          isImageSearchOrigin((await controller.getUrl())?.uriValue)) {
+        selected = imageSearchSelection(
+          await controller.evaluateJavascript(
+            source: imageSearchSelectionScript,
+          ),
+        );
+      }
+    } catch (_) {
+      // A desktop native selection may disappear when the toolbar gains focus.
+      // The editor still supports explicitly pasting a copied title.
+    }
+    try {
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => JmTitleReview(
+          initial: JmReadingList.normalizeTitle(selected ?? '') ?? '',
+          allowClipboard: true,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _reviewingTitle = false);
+    }
+  }
+
   void _message(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
@@ -385,6 +420,11 @@ class _SearchWebPageState extends State<PlayerImageSearchWebPage> {
     appBar: AppBar(
       title: const Text('以图找来源'),
       actions: [
+        IconButton(
+          tooltip: '自由复制漫画名 / 加入待阅读名单',
+          icon: const Icon(Icons.playlist_add),
+          onPressed: _reviewingTitle ? null : _reviewTitle,
+        ),
         IconButton(
           tooltip: '保存裁剪图',
           icon: const Icon(Icons.save_alt),

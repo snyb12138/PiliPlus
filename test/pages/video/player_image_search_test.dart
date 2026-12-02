@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:PiliPlus/pages/video/widgets/player_image_search.dart';
@@ -51,6 +52,15 @@ void main() {
       expect(isImageSearchOrigin(Uri.parse(url)), isFalse, reason: url);
     }
     expect(isImageSearchOrigin(null), isFalse);
+  });
+
+  test('only reads explicitly selected text returned by the search site', () {
+    final value = {'origin': 'https://soutubot.moe', 'selection': ' 雨の図書館 '};
+    expect(imageSearchSelection(value), '雨の図書館');
+    expect(imageSearchSelection(jsonEncode(jsonEncode(value))), '雨の図書館');
+    value['origin'] = 'https://soutubot.moe.example.org';
+    expect(imageSearchSelection(value), isNull);
+    expect(imageSearchSelection('not json'), isNull);
   });
 
   testWidgets('can complete a crop gesture without opening a webview', (

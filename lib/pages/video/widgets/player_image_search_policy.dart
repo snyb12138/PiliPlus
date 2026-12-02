@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 final playerImageSearchUri = Uri.https('soutubot.moe', '/');
@@ -8,6 +9,32 @@ bool isImageSearchOrigin(Uri? uri) =>
     uri.host == playerImageSearchUri.host &&
     uri.port == 443 &&
     uri.userInfo.isEmpty;
+
+/// Read only an explicit selection in the SOUTUBot main frame.
+const imageSearchSelectionScript = '''
+(() => {
+  if (window.top !== window || location.origin !== 'https://soutubot.moe') {
+    return null;
+  }
+  return JSON.stringify({origin: location.origin,
+    selection: String(window.getSelection() || '').slice(0, 1024)});
+})()
+''';
+
+String? imageSearchSelection(Object? value) {
+  for (var i = 0; i < 2 && value is String; i++) {
+    try {
+      value = jsonDecode(value);
+    } on FormatException {
+      return null;
+    }
+  }
+  if (value is! Map || value['origin'] != 'https://soutubot.moe') return null;
+  final selection = value['selection'];
+  return selection is String && selection.trim().isNotEmpty
+      ? selection.trim()
+      : null;
+}
 
 ({int left, int top, int right, int bottom})? imageSearchCropPixels({
   required double left,

@@ -37,7 +37,7 @@ void main() {
     var entries = JmReadingList.add([], ['123456', '123456'], source);
     entries = JmReadingList.add(entries, ['123456'], source);
     entries = JmReadingList.add(entries, ['123456', '234567'], another);
-    expect(entries.map((entry) => entry.id), ['123456', '234567']);
+    expect(entries.map((entry) => entry.query), ['123456', '234567']);
     expect(entries.first.sources, [source, another]);
   });
 
@@ -72,5 +72,26 @@ void main() {
       },
     );
     expect(entries.single.sources.single, source);
+  });
+
+  test('exports IDs and Unicode titles together, keeping sources local', () {
+    var entries = JmReadingList.add([], ['123456'], source);
+    entries = JmReadingList.addTitle(entries, ' 雨の図書館 ', source);
+    entries = JmReadingList.addTitle(entries, '雨の図書館', source);
+    entries = JmReadingList.addTitle(entries, '銀河鉄道');
+    expect(entries.last.sources, isEmpty);
+    expect(entries[1].sources, [source]);
+    final storedTitle = JmReadingEntry.fromJson(entries[1].toJson());
+    expect(storedTitle.key, (JmReadingKind.title, '雨の図書館'));
+    final exported = jsonDecode(
+      JmReadingList.encodeShare(entries, DateTime.utc(2026, 11, 27)),
+    );
+    expect(exported, {
+      'type': 'jm-lite-favorites',
+      'version': 1,
+      'exportedAt': '2026-11-27T00:00:00.000Z',
+      'comicIds': ['123456'],
+      'comicTitles': ['雨の図書館', '銀河鉄道'],
+    });
   });
 }
