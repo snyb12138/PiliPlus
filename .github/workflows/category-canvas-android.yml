@@ -1,0 +1,66 @@
+name: Category Canvas – Android Preview
+
+on:
+  push:
+    branches: ['test/category-canvas-readonly']
+    paths:
+      - '.github/workflows/category-canvas-android.yml'
+      - 'tool/category_canvas_prototype/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/test/category-canvas-readonly'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
+      - name: Generate isolated Android host
+        shell: bash
+        run: |
+          src="$GITHUB_WORKSPACE/tool/category_canvas_prototype"
+          preview_dir="$RUNNER_TEMP/category_canvas_prototype"
+          flutter create --platforms=android --org io.github.snyb12138 \
+            --project-name category_canvas_prototype --no-pub "$preview_dir"
+          cp "$src/pubspec.yaml" "$src/analysis_options.yaml" "$preview_dir/"
+          cp -a "$src/lib/." "$preview_dir/lib/"
+          cp -a "$src/test/." "$preview_dir/test/"
+          echo "CATEGORY_PREVIEW_DIR=$preview_dir" >> "$GITHUB_ENV"
+      - name: Compile and sign arm64 debug APK
+        shell: bash
+        run: |
+          cd "$CATEGORY_PREVIEW_DIR"
+          flutter pub get
+          dart test/camera_cases.dart
+          flutter analyze lib test/camera_cases.dart test/prototype_test.dart
+          flutter build apk --debug --target-platform android-arm64 --no-pub
+          mkdir -p "$RUNNER_TEMP/category-apk"
+          cd "$RUNNER_TEMP/category-apk"
+          cp "$CATEGORY_PREVIEW_DIR/build/app/outputs/flutter-apk/app-debug.apk" \
+            category-canvas-readonly-arm64-debug.apk
+          sha256sum category-canvas-readonly-arm64-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v7
+        with:
+          name: category-canvas-readonly-android-arm64
+          path: ${{ runner.temp }}/category-apk/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Verify placeholder and graph UI gestures
+        shell: bash
+        run: |
+          cd "$CATEGORY_PREVIEW_DIR"
+          flutter test --no-pub test/prototype_test.dart

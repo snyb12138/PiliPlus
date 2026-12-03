@@ -2,6 +2,8 @@
 
 独立 Flutter package（Flutter 3.47.9 / GraphView 1.5.1）。仅使用 3 个演示 UP 主和 10 个分类节点，不接真实分类存储、编辑、撤销、账号或网络接口，主应用依赖不变。
 
+Android 测试包由 `Category Canvas – Android Preview` 工作流在测试分支构建。产物为 arm64 debug APK，包名 `io.github.snyb12138.category_canvas_prototype`，可与 PiliPlus 并装，启动即进入只读原型；不应覆盖原有应用。
+
 在本目录执行：
 
 ```sh
