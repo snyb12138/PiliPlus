@@ -20,7 +20,7 @@ class _Layout {
     }
 
     visit(data.categories, const []);
-    final expanded = visible(const {}, includeVirtualRoot: true);
+    final expanded = visible(const {});
     BuchheimWalkerAlgorithm(_config, null).run(expanded, 0, 0);
     final real = expanded.nodes.where((node) => node.key!.value != _root);
     final left = real.map((node) => node.x).reduce(math.min);
@@ -30,6 +30,7 @@ class _Layout {
     size = Size(right - left + 2 * _padding, bottom - top + 2 * _padding);
     final shift = Offset(_padding - left, _padding - top);
     positions = {
+      _root: Offset.zero,
       for (final node in real) node.key!.value as int: node.position + shift,
     };
     algorithm = _FixedLayout(size, positions, _config);
@@ -47,9 +48,9 @@ class _Layout {
   late final Map<int, Offset> positions;
   late final _FixedLayout algorithm;
 
-  Graph visible(Set<int> collapsed, {bool includeVirtualRoot = false}) {
+  Graph visible(Set<int> collapsed) {
     final vertices = {
-      if (includeVirtualRoot) _root: Node.Id(_root),
+      _root: Node.Id(_root),
       for (final id in nodes.keys)
         if (!ancestors[id]!.any(collapsed.contains))
           id: Node.Id(id)..size = _tile,
@@ -59,8 +60,7 @@ class _Layout {
       ..addNodes(vertices.values.toList())
       ..addEdges([
         for (final id in vertices.keys)
-          if (id != _root &&
-              (includeVirtualRoot || ancestors[id]!.isNotEmpty))
+          if (id != _root)
             Edge(vertices[ancestors[id]!.lastOrNull ?? _root]!, vertices[id]!),
       ]);
   }
@@ -99,6 +99,9 @@ class _Edges extends TreeEdgeRenderer {
 
   @override
   void renderEdge(Canvas canvas, Edge edge, Paint paint) {
+    // GraphView discovers visible nodes through edges. Keep the virtual root
+    // links for otherwise disconnected top-level categories, but never paint them.
+    if (edge.source.key!.value == _root) return;
     super.renderEdge(
       canvas,
       edge,

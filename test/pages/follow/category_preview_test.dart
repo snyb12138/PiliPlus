@@ -91,7 +91,7 @@ void main() {
     expect(() => data.create('软件').dissolve(1), throwsFormatException);
   });
 
-  testWidgets('dark graph has visible edges and no artificial root edges', (tester) async {
+  testWidgets('dark graph paints real edges but never paints virtual root links', (tester) async {
     final scheme = ColorScheme.fromSeed(
       seedColor: Colors.indigo,
       brightness: Brightness.dark,
@@ -104,17 +104,53 @@ void main() {
     );
     await tester.pumpAndSettle();
     final graph = tester.widget<GraphView>(find.byType(GraphView));
-    expect(graph.graph.nodes.map((node) => node.key!.value), [1, 2, 3, 4]);
-    expect(
-      graph.graph.edges.map((edge) => (
-        edge.source.key!.value,
-        edge.destination.key!.value,
-      )),
-      [(1, 2), (2, 3)],
-    );
+    final renderer = graph.algorithm.renderer!;
+    final rootLinks = graph.graph.edges.where((edge) => edge.source.key!.value == 0);
+    expect(rootLinks.map((edge) => edge.destination.key!.value), [1, 4]);
+    for (final edge in rootLinks) {
+      expect((Canvas canvas) => renderer.renderEdge(canvas, edge, graph.paint!), paintsNothing);
+    }
+    final realLink = graph.graph.edges.firstWhere((edge) => edge.source.key!.value == 1);
+    expect((Canvas canvas) => renderer.renderEdge(canvas, realLink, graph.paint!), paints..path());
     final line = graph.paint!.color.computeLuminance();
     final background = scheme.surfaceContainerLow.computeLuminance();
     expect((line + 0.05) / (background + 0.05), greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('an empty new root is shown with focus and after viewing the full tree', (tester) async {
+    Future<void> render(UpCategories categories, {({int id, int request})? focus}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FollowCategoryCanvas(data: categories, focus: focus),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await render(data);
+    expect(find.text('音乐').hitTestable(), findsOneWidget);
+    final saved = UpCategories.decodeStorage(data.create('新分类').encodeStorage());
+    final id = saved.categories.last.id;
+    await render(saved, focus: (id: id, request: 1));
+    expect(find.text('新分类').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('查看全图'));
+    await tester.pumpAndSettle();
+    expect(find.text('音乐').hitTestable(), findsOneWidget);
+    expect(find.text('新分类').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('all standalone roots remain visible without any child categories', (tester) async {
+    final categories = const UpCategories.empty().create('一级 A').create('一级 B');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: FollowCategoryCanvas(data: categories, focus: null)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('一级 A').hitTestable(), findsOneWidget);
+    expect(find.text('一级 B').hitTestable(), findsOneWidget);
   });
 
   testWidgets('blank taps add roots but node taps, long presses and drags stay separate', (tester) async {
