@@ -7,6 +7,7 @@ import 'package:PiliPlus/models/model_owner.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/models/model_video.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/up_category_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
@@ -36,6 +37,12 @@ void main() {
     storageDir = await Directory.systemTemp.createTemp('pili-up-entry-test');
     Hive.init(storageDir.path);
     GStorage.upCategories = await Hive.openBox<String>('upCategories');
+    await UpCategoryStore.update(
+      (state) => state
+          .create('技术')
+          .create('编程', parentId: 1)
+          .create('移动端', parentId: 2),
+    );
   });
   tearDownAll(() async {
     await Hive.close();
@@ -86,6 +93,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('归类 UP 主'), findsOneWidget);
     expect(find.text('测试 UP 主 · UID 42'), findsOneWidget);
+    expect(find.text('移动端'), findsOneWidget);
+    await tester.tap(find.byTooltip('折叠技术'));
+    await tester.pumpAndSettle();
+    expect(find.text('移动端'), findsNothing);
+    await tester.tap(find.byTooltip('展开技术'));
+    await tester.pumpAndSettle();
+    expect(find.text('移动端'), findsOneWidget);
     expect(find.byType(SelectionText), findsNothing);
     expect(videoOpens, 1);
     back();

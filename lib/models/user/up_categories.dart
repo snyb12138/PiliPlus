@@ -3,19 +3,53 @@ import 'dart:convert';
 typedef UpCategoryMember = ({int mid, String? name});
 
 class UpCategory {
-  const UpCategory._(this.id, this.name, this.members);
+  const UpCategory._(this.id, this.name, this.members, this.children);
 
   final int id;
   final String name;
   final List<UpCategoryMember> members;
+  final List<UpCategory> children;
+
+  UpCategory _copyWith({
+    String? name,
+    List<UpCategoryMember>? members,
+    List<UpCategory>? children,
+  }) => UpCategory._(
+    id,
+    name ?? this.name,
+    members ?? this.members,
+    children ?? this.children,
+  );
 }
 
 class UpCategories {
   const UpCategories.empty() : categories = const [], _nextId = 1;
   const UpCategories._(this.categories, this._nextId);
 
+  static const maxDepth = 3;
   final List<UpCategory> categories;
   final int _nextId;
+
+  Iterable<UpCategory> get nodes => _walk(categories);
+
+  static Iterable<UpCategory> _walk(List<UpCategory> nodes) sync* {
+    for (final node in nodes) {
+      yield node;
+      yield* _walk(node.children);
+    }
+  }
+
+  List<UpCategory>? pathTo(int id) {
+    List<UpCategory>? find(List<UpCategory> nodes) {
+      for (final node in nodes) {
+        if (node.id == id) return [node];
+        if (find(node.children) case final tail?) return [node, ...tail];
+      }
+      return null;
+    }
+
+    return find(categories);
+  }
 
   static String? normalizeName(String input) {
     final name = input.trim();
@@ -27,95 +61,155 @@ class UpCategories {
     return name;
   }
 
-  String _requireName(String input, {int? except}) {
+  static String _requireName(
+    String input,
+    List<UpCategory> siblings, {
+    int? except,
+  }) {
     final name = normalizeName(input);
     if (name == null) throw const FormatException('分类名须为 1–60 个字符，不可换行');
-    if (categories.any(
+    if (siblings.any(
       (e) => e.id != except && e.name.toLowerCase() == name.toLowerCase(),
     )) {
-      throw const FormatException('已存在同名分类');
+      throw const FormatException('同一级下已存在同名分类');
     }
     return name;
   }
 
-  UpCategories create(String name) => UpCategories._(
-    List.unmodifiable([
-      ...categories,
-      UpCategory._(_nextId, _requireName(name), const []),
-    ]),
-    _nextId + 1,
-  );
-
-  UpCategories rename(int id, String name) {
-    final normalized = _requireName(name, except: id);
-    return _update(
-      (e) => e.id == id ? UpCategory._(e.id, normalized, e.members) : e,
+  UpCategories create(String name, {int? parentId}) {
+    if (parentId == null) {
+      return UpCategories._(
+        List.unmodifiable([
+          ...categories,
+          UpCategory._(
+            _nextId,
+            _requireName(name, categories),
+            const [],
+            const [],
+          ),
+        ]),
+        _nextId + 1,
+      );
+    }
+    final path = pathTo(parentId);
+    if (path == null) throw const FormatException('上级分类已删除');
+    if (path.length >= maxDepth) {
+      throw const FormatException('最多支持三级分类');
+    }
+    final node = UpCategory._(
+      _nextId,
+      _requireName(name, path.last.children),
+      const [],
+      const [],
     );
+    final updated = _update(
+      (e) => e.id == parentId
+          ? e._copyWith(children: List.unmodifiable([...e.children, node]))
+          : e,
+    );
+    return UpCategories._(updated.categories, _nextId + 1);
   }
 
-  UpCategories delete(int id) => UpCategories._(
-    List.unmodifiable(categories.where((e) => e.id != id)),
-    _nextId,
-  );
+  UpCategories rename(int id, String name) {
+    final path = pathTo(id);
+    if (path == null) throw const FormatException('分类已删除');
+    final siblings = path.length == 1
+        ? categories
+        : path[path.length - 2].children;
+    final normalized = _requireName(name, siblings, except: id);
+    return _update((e) => e.id == id ? e._copyWith(name: normalized) : e);
+  }
+
+  UpCategories delete(int id) => _update((e) => e.id == id ? null : e);
 
   Set<int> memberships(int mid) => {
-    for (final category in categories)
+    for (final category in nodes)
       if (category.members.any((member) => member.mid == mid)) category.id,
   };
 
   UpCategories assign(int mid, String? name, Set<int> categoryIds) {
     if (mid <= 0) throw ArgumentError.value(mid, 'mid');
-    return _update((category) {
-      final existing = category.members.where((e) => e.mid == mid).firstOrNull;
-      if (!categoryIds.contains(category.id)) {
-        return existing == null ? category : _removeMember(category, mid);
-      }
-      final label = name?.trim();
-      final member = (
-        mid: mid,
-        name: label == null || label.isEmpty ? existing?.name : label,
-      );
-      if (existing == member) return category;
-      return UpCategory._(
-        category.id,
-        category.name,
-        List.unmodifiable([
-          for (final e in category.members) e.mid == mid ? member : e,
-          if (existing == null) member,
-        ]),
-      );
-    });
+    return _update((e) => _setMember(e, mid, name, categoryIds.contains(e.id)));
+  }
+
+  UpCategories toggleMembership(int categoryId, int mid, String? name) {
+    if (mid <= 0) throw ArgumentError.value(mid, 'mid');
+    if (pathTo(categoryId) == null) throw const FormatException('分类已删除');
+    return _update(
+      (e) => e.id == categoryId
+          ? _setMember(
+              e,
+              mid,
+              name,
+              !e.members.any((member) => member.mid == mid),
+            )
+          : e,
+    );
+  }
+
+  static UpCategory _setMember(
+    UpCategory category,
+    int mid,
+    String? name,
+    bool included,
+  ) {
+    final existing = category.members.where((e) => e.mid == mid).firstOrNull;
+    if (!included) {
+      return existing == null ? category : _removeMember(category, mid);
+    }
+    final label = name?.trim();
+    final member = (
+      mid: mid,
+      name: label == null || label.isEmpty ? existing?.name : label,
+    );
+    if (existing == member) return category;
+    return category._copyWith(
+      members: List.unmodifiable([
+        for (final e in category.members) e.mid == mid ? member : e,
+        if (existing == null) member,
+      ]),
+    );
   }
 
   UpCategories removeMember(int categoryId, int mid) =>
       _update((e) => e.id == categoryId ? _removeMember(e, mid) : e);
 
-  UpCategories _update(UpCategory Function(UpCategory) transform) =>
-      UpCategories._(List.unmodifiable(categories.map(transform)), _nextId);
+  UpCategories _update(UpCategory? Function(UpCategory) transform) {
+    List<UpCategory> visit(List<UpCategory> nodes) => List.unmodifiable([
+      for (final e in nodes)
+        if (transform(e) case final node?)
+          node._copyWith(children: visit(node.children)),
+    ]);
+    return UpCategories._(visit(categories), _nextId);
+  }
 
-  static UpCategory _removeMember(UpCategory category, int mid) => UpCategory._(
-    category.id,
-    category.name,
-    List.unmodifiable(category.members.where((e) => e.mid != mid)),
-  );
+  static UpCategory _removeMember(UpCategory category, int mid) =>
+      category._copyWith(
+        members: List.unmodifiable(category.members.where((e) => e.mid != mid)),
+      );
 
-  String encodeStorage() => jsonEncode({
-    'nextId': _nextId,
-    'categories': [
-      for (final e in categories)
-        {
-          'id': e.id,
-          'name': e.name,
-          'members': [for (final member in e.members) _memberJson(member)],
-        },
-    ],
-  });
+  String encodeStorage() {
+    Map<String, Object> encode(UpCategory node) => {
+      'id': node.id,
+      'name': node.name,
+      'members': [for (final member in node.members) _memberJson(member)],
+      if (node.children.isNotEmpty)
+        'children': node.children.map(encode).toList(),
+    };
+    return jsonEncode({
+      'nextId': _nextId,
+      'categories': categories.map(encode).toList(),
+    });
+  }
 
   factory UpCategories.decodeStorage(String text) {
     final json = jsonDecode(text) as Map<String, dynamic>;
-    return UpCategories._(
-      List.unmodifiable([
-        for (final e in json['categories'] as List)
+    List<UpCategory> decode(List nodes, int depth) {
+      if (nodes.isNotEmpty && depth > maxDepth) {
+        throw const FormatException('分类数据超过三级');
+      }
+      return List.unmodifiable([
+        for (final e in nodes)
           UpCategory._(
             e['id'] as int,
             e['name'] as String,
@@ -126,8 +220,14 @@ class UpCategories {
                   name: member['name'] as String?,
                 ),
             ]),
+            // The original flat list has no children and becomes level one.
+            decode(e['children'] as List? ?? const [], depth + 1),
           ),
-      ]),
+      ]);
+    }
+
+    return UpCategories._(
+      decode(json['categories'] as List, 1),
       json['nextId'] as int,
     );
   }
@@ -139,28 +239,41 @@ class UpCategories {
     required DateTime now,
     int? categoryId,
   }) {
+    Map<String, Object> encode(UpCategory node) => {
+      'id': node.id,
+      'name': node.name,
+      'members': [
+        for (final member in node.members)
+          {
+            ..._memberJson(member),
+            'blocked':
+                localBlocked.contains(member.mid) ||
+                (onlineBlocked?.contains(member.mid) ?? false),
+          },
+      ],
+      'children': node.children.map(encode).toList(),
+    };
+    final path = categoryId == null ? null : pathTo(categoryId);
+    Map<String, Object> encodeBranch(List<UpCategory> path, int index) {
+      final node = path[index];
+      if (index == path.length - 1) return encode(node);
+      // Keep the path, but never export members outside the selected subtree.
+      return {
+        'id': node.id,
+        'name': node.name,
+        'members': const [],
+        'children': [encodeBranch(path, index + 1)],
+      };
+    }
+
     return const JsonEncoder.withIndent('  ').convert({
       'format': 'piliplus-up-categories',
-      'version': 1,
+      'version': 2,
       'exportedAt': now.toUtc().toIso8601String(),
       'blockScope': onlineBlocked == null ? 'local' : 'local-and-online',
-      'categories': [
-        for (final e in categories)
-          if (categoryId == null || e.id == categoryId)
-            {
-              'id': e.id,
-              'name': e.name,
-              'members': [
-                for (final member in e.members)
-                  {
-                    ..._memberJson(member),
-                    'blocked':
-                        localBlocked.contains(member.mid) ||
-                        (onlineBlocked?.contains(member.mid) ?? false),
-                  },
-              ],
-            },
-      ],
+      'categories': categoryId == null
+          ? categories.map(encode).toList()
+          : [if (path != null) encodeBranch(path, 0)],
     });
   }
 

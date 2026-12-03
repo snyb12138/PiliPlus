@@ -21,7 +21,11 @@ Future<bool> _update(UpCategories Function(UpCategories) operation) async {
   return false;
 }
 
-Future<void> _editCategory(BuildContext context, [UpCategory? category]) async {
+Future<void> _editCategory(
+  BuildContext context, {
+  UpCategory? category,
+  UpCategory? parent,
+}) async {
   final form = GlobalKey<FormState>();
   var text = category?.name ?? '';
   final name = await showDialog<String>(
@@ -34,7 +38,13 @@ Future<void> _editCategory(BuildContext context, [UpCategory? category]) async {
       }
 
       return AlertDialog(
-        title: Text(category == null ? '新建分类' : '重命名分类'),
+        title: Text(
+          category != null
+              ? '重命名分类'
+              : parent == null
+              ? '新建一级分类'
+              : '在「${parent.name}」下添加子分类',
+        ),
         scrollable: true,
         content: Form(
           key: form,
@@ -63,10 +73,23 @@ Future<void> _editCategory(BuildContext context, [UpCategory? category]) async {
   if (name != null) {
     await _update(
       (state) => category == null
-          ? state.create(name)
+          ? state.create(name, parentId: parent?.id)
           : state.rename(category.id, name),
     );
   }
+}
+
+Future<bool> _deleteCategory(BuildContext context, UpCategory category) async {
+  final confirmed = await showConfirmDialog(
+    context: context,
+    title: Text('删除「${category.name}」？'),
+    content: Text(
+      category.children.isEmpty
+          ? '只会移除这个分类及其归属，不会解除屏蔽或取消关注。'
+          : '会同时删除下属分类及其归属。其他分类中的成员、关注和屏蔽状态不受影响。',
+    ),
+  );
+  return confirmed && await _update((state) => state.delete(category.id));
 }
 
 Future<void> showUpCategoryPicker(
@@ -74,63 +97,186 @@ Future<void> showUpCategoryPicker(
   required int mid,
   String? name,
 }) async {
-  final selected = UpCategoryStore.state.value.memberships(mid);
-  final ids = await showDialog<Set<int>>(
+  await showDialog<void>(
     context: context,
-    builder: (context) => StatefulBuilder(
-      builder: (context, setState) => AlertDialog(
-        title: const Text('归类 UP 主'),
-        scrollable: true,
-        content: SizedBox(
-          width: 400,
-          child: ValueListenableBuilder(
-            valueListenable: UpCategoryStore.state,
-            builder: (context, state, _) => Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name?.isNotEmpty == true ? '$name · UID $mid' : 'UID $mid',
+    builder: (context) => AlertDialog(
+      title: const Text('归类 UP 主'),
+      scrollable: true,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      contentPadding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(name?.isNotEmpty == true ? '$name · UID $mid' : 'UID $mid'),
+            const Text('点分类名称即加入，再点一次移出；箭头用于展开或折叠。'),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.45,
+              child: ValueListenableBuilder(
+                valueListenable: UpCategoryStore.state,
+                builder: (context, state, _) => _CategoryTree(
+                  roots: state.categories,
+                  checked: state.memberships(mid),
+                  onTap: (category) {
+                    _update(
+                      (state) => state.toggleMembership(category.id, mid, name),
+                    );
+                  },
                 ),
-                const Text('可多选；不会改变关注或屏蔽状态。'),
-                if (state.categories.isEmpty) const Text('还没有分类，请先新建。'),
-                for (final category in state.categories)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(category.name),
-                    value: selected.contains(category.id),
-                    onChanged: (value) => setState(() {
-                      if (value == true) {
-                        selected.add(category.id);
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => _editCategory(context),
+          child: const Text('新建一级分类'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('完成'),
+        ),
+      ],
+    ),
+  );
+}
+
+enum _CategoryAction { addChild, rename, delete }
+
+/// Both the chooser and the manager use the same expandable category tree.
+class _CategoryTree extends StatefulWidget {
+  const _CategoryTree({required this.roots, required this.onTap, this.checked});
+
+  final List<UpCategory> roots;
+  final ValueChanged<UpCategory> onTap;
+  final Set<int>? checked;
+
+  @override
+  State<_CategoryTree> createState() => _CategoryTreeState();
+}
+
+class _CategoryTreeState extends State<_CategoryTree> {
+  final _collapsed = <int>{};
+
+  Iterable<({UpCategory category, int depth})> _visible(
+    List<UpCategory> nodes, [
+    int depth = 1,
+  ]) sync* {
+    for (final node in nodes) {
+      yield (category: node, depth: depth);
+      if (!_collapsed.contains(node.id)) {
+        yield* _visible(node.children, depth + 1);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = _visible(widget.roots).toList();
+    if (rows.isEmpty) return const Center(child: Text('还没有分类，请先新建一级分类'));
+    final checked = widget.checked;
+    return ListView.builder(
+      primary: false,
+      padding: EdgeInsets.zero,
+      itemCount: rows.length,
+      itemBuilder: (context, index) {
+        final (:category, :depth) = rows[index];
+        final expanded = !_collapsed.contains(category.id);
+        final canAddChild = depth < UpCategories.maxDepth;
+        void addChild() {
+          setState(() => _collapsed.remove(category.id));
+          _editCategory(context, parent: category);
+        }
+
+        return Padding(
+          key: ValueKey(category.id),
+          padding: EdgeInsetsDirectional.only(start: (depth - 1) * 16.0),
+          child: ListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 2),
+            horizontalTitleGap: 4,
+            leading: category.children.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 12),
+                    child: Icon(Icons.folder_outlined, size: 20),
+                  )
+                : IconButton(
+                    tooltip: expanded
+                        ? '折叠${category.name}'
+                        : '展开${category.name}',
+                    onPressed: () => setState(() {
+                      if (expanded) {
+                        _collapsed.add(category.id);
                       } else {
-                        selected.remove(category.id);
+                        _collapsed.remove(category.id);
                       }
                     }),
+                    icon: Icon(
+                      expanded ? Icons.expand_more : Icons.chevron_right,
+                    ),
                   ),
+            title: Text(
+              category.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            selected: checked?.contains(category.id) ?? false,
+            subtitle: checked == null
+                ? Text('${category.members.length} 位直接成员')
+                : null,
+            onTap: () => widget.onTap(category),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (checked != null)
+                  Checkbox(
+                    value: checked.contains(category.id),
+                    onChanged: (_) => widget.onTap(category),
+                  ),
+                if (checked == null && canAddChild)
+                  IconButton(
+                    tooltip: '添加子分类',
+                    onPressed: addChild,
+                    icon: const Icon(Icons.add, size: 20),
+                  ),
+                PopupMenuButton<_CategoryAction>(
+                  tooltip: '编辑分类',
+                  onSelected: (action) {
+                    switch (action) {
+                      case _CategoryAction.addChild:
+                        addChild();
+                      case _CategoryAction.rename:
+                        _editCategory(context, category: category);
+                      case _CategoryAction.delete:
+                        _deleteCategory(context, category);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (checked != null && canAddChild)
+                      const PopupMenuItem(
+                        value: _CategoryAction.addChild,
+                        child: Text('添加子分类'),
+                      ),
+                    const PopupMenuItem(
+                      value: _CategoryAction.rename,
+                      child: Text('重命名'),
+                    ),
+                    const PopupMenuItem(
+                      value: _CategoryAction.delete,
+                      child: Text('删除分类'),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => _editCategory(context),
-            child: const Text('新建分类'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, selected),
-            child: const Text('保存归类'),
-          ),
-        ],
-      ),
-    ),
-  );
-  if (ids == null) return;
-  if (await _update((state) => state.assign(mid, name, ids))) {
-    SmartDialog.showToast('归类已保存');
+        );
+      },
+    );
   }
 }
 
@@ -172,17 +318,6 @@ class _UpCategoriesPageState extends State<_UpCategoriesPage> {
     }
   }
 
-  Future<void> _deleteCategory(UpCategory category) async {
-    final confirmed = await showConfirmDialog(
-      context: context,
-      title: Text('删除「${category.name}」？'),
-      content: const Text('只会移除这一分类及其归属，不会解除屏蔽或取消关注。'),
-    );
-    if (confirmed && await _update((state) => state.delete(category.id))) {
-      if (mounted) Navigator.pop(context);
-    }
-  }
-
   Future<void> _removeMember(
     UpCategory category,
     UpCategoryMember member,
@@ -201,9 +336,10 @@ class _UpCategoriesPageState extends State<_UpCategoriesPage> {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: UpCategoryStore.state,
     builder: (context, state, _) {
-      final category = state.categories
-          .where((e) => e.id == widget.categoryId)
-          .firstOrNull;
+      final path = widget.categoryId == null
+          ? null
+          : state.pathTo(widget.categoryId!);
+      final category = path?.last;
       final isIndex = widget.categoryId == null;
       return SimpleScaffold(
         appBar: AppBar(
@@ -211,24 +347,29 @@ class _UpCategoriesPageState extends State<_UpCategoriesPage> {
           actions: [
             if (isIndex)
               IconButton(
-                tooltip: '新建分类',
+                tooltip: '新建一级分类',
                 onPressed: () => _editCategory(context),
                 icon: const Icon(Icons.add),
               ),
             if (category != null)
               IconButton(
                 tooltip: '重命名分类',
-                onPressed: () => _editCategory(context, category),
+                onPressed: () => _editCategory(context, category: category),
                 icon: const Icon(Icons.edit_outlined),
               ),
             if (category != null)
               IconButton(
                 tooltip: '删除分类',
-                onPressed: () => _deleteCategory(category),
+                onPressed: () async {
+                  if (await _deleteCategory(context, category) &&
+                      context.mounted) {
+                    Navigator.pop(context);
+                  }
+                },
                 icon: const Icon(Icons.delete_outline),
               ),
             IconButton(
-              tooltip: isIndex ? '导出全部分类' : '导出此分类',
+              tooltip: isIndex ? '导出全部分类' : '导出此分类及其子分类',
               onPressed:
                   _exporting ||
                       (isIndex ? state.categories.isEmpty : category == null)
@@ -244,12 +385,26 @@ class _UpCategoriesPageState extends State<_UpCategoriesPage> {
               if (_exporting) const LinearProgressIndicator(),
               if (isIndex)
                 const ListTile(
-                  title: Text('分类不会改变关注或屏蔽状态'),
-                  subtitle: Text('导出包含已屏蔽与未屏蔽成员。公开前请检查分类名称和成员。'),
+                  title: Text('点击分类查看成员，＋号添加子分类'),
+                  subtitle: Text('最多三级。分类不会改变关注或屏蔽状态。公开名单前请检查分类名称和成员。'),
+                ),
+              if (path != null)
+                ListTile(
+                  dense: true,
+                  title: Text(path.map((e) => e.name).join(' › ')),
+                  subtitle: const Text('仅显示此节点的直接成员'),
                 ),
               Expanded(
                 child: isIndex
-                    ? _categoryList(state.categories)
+                    ? _CategoryTree(
+                        roots: state.categories,
+                        onTap: (node) => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                _UpCategoriesPage(categoryId: node.id),
+                          ),
+                        ),
+                      )
                     : _memberList(category),
               ),
             ],
@@ -258,26 +413,6 @@ class _UpCategoriesPageState extends State<_UpCategoriesPage> {
       );
     },
   );
-
-  Widget _categoryList(List<UpCategory> categories) => categories.isEmpty
-      ? const Center(child: Text('请新建分类，再从 UP 主主页添加成员'))
-      : ListView.builder(
-          itemCount: categories.length,
-          itemBuilder: (context, index) {
-            final category = categories[index];
-            return ListTile(
-              leading: const Icon(Icons.folder_outlined),
-              title: Text(category.name),
-              subtitle: Text('${category.members.length} 位 UP 主'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => _UpCategoriesPage(categoryId: category.id),
-                ),
-              ),
-            );
-          },
-        );
 
   Widget _memberList(UpCategory? category) =>
       category == null || category.members.isEmpty
