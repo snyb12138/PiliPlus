@@ -8,6 +8,8 @@ import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart';
 import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/models_new/video/video_detail/dimension.dart';
+import 'package:PiliPlus/pages/video_purify/up_categories_page.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
@@ -16,6 +18,7 @@ import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:get/get.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -199,25 +202,46 @@ class VideoCardV extends StatelessWidget {
                     size: .small,
                     type: .secondary,
                   ),
-                Expanded(
-                  flex: 1,
-                  child: Text(
-                    videoItem.owner.name.toString(),
-                    maxLines: 1,
-                    overflow: .ellipsis,
-                    semanticsLabel: 'UP：${videoItem.owner.name}',
-                    style: TextStyle(
-                      height: 1.5,
-                      fontSize: theme.textTheme.labelMedium!.fontSize,
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-                ),
-                if (videoItem.goto == 'av') const SizedBox(width: 10),
+                Expanded(child: _uploaderName(context, theme)),
+                if (videoItem.goto == 'av') const SizedBox(width: 18),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _uploaderName(BuildContext context, ThemeData theme) {
+    final mid = videoItem.owner.mid;
+    final name = videoItem.owner.name;
+    final hasProfile =
+        mid != null && mid > 0 && name?.trim().isNotEmpty == true;
+    final label = Text(
+      name ?? '',
+      maxLines: 1,
+      overflow: .ellipsis,
+      semanticsLabel: 'UP：${name ?? ''}',
+      style: TextStyle(
+        height: 1.5,
+        fontSize: theme.textTheme.labelMedium!.fontSize,
+        color: hasProfile
+            ? theme.colorScheme.secondary
+            : theme.colorScheme.outline,
+      ),
+    );
+    if (!hasProfile) return label;
+
+    final editCategories = mid == Accounts.main.mid
+        ? null
+        : () => showUpCategoryPicker(context, mid: mid, name: name);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: InkWell(
+        onTap: () => Get.toNamed('/member?mid=$mid'),
+        onLongPress: editCategories,
+        onSecondaryTap: PlatformUtils.isDesktop ? editCategories : null,
+        child: label,
       ),
     );
   }

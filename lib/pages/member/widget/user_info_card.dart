@@ -53,6 +53,7 @@ class UserInfoCard extends StatelessWidget {
     required this.images,
     required this.relation,
     required this.onFollow,
+    this.onEditCategories,
     this.live,
     this.silence,
     required this.headerControllerBuilder,
@@ -69,6 +70,7 @@ class UserInfoCard extends StatelessWidget {
   final SpaceCard card;
   final SpaceImages images;
   final VoidCallback onFollow;
+  final VoidCallback? onEditCategories;
   final Live? live;
   final int? silence;
   final ValueGetter<PageController> headerControllerBuilder;
@@ -163,6 +165,15 @@ class UserInfoCard extends StatelessWidget {
       if (card.followingsFollowedUpper?.items?.isNotEmpty ?? false)
         _buildFollowedUp(colorScheme, card.followingsFollowedUpper!),
       _buildExtraInfo(colorScheme),
+      if (onEditCategories != null)
+        Padding(
+          padding: const .only(left: 20, top: 4, right: 20),
+          child: OutlinedButton.icon(
+            onPressed: onEditCategories,
+            icon: const Icon(Icons.folder_outlined, size: 18),
+            label: const Text('归类 UP 主'),
+          ),
+        ),
       if (silence == 1) _buildBanWidget(colorScheme, isLight),
     ];
   }

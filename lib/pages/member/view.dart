@@ -114,6 +114,14 @@ class _MemberPageState extends State<MemberPage> {
                         card: response.card!,
                         images: response.images!,
                         onFollow: () => _userController.onFollow(context),
+                        onEditCategories:
+                            _mid > 0 && _userController.account.mid != _mid
+                            ? () => showUpCategoryPicker(
+                                context,
+                                mid: _mid,
+                                name: _userController.username,
+                              )
+                            : null,
                         live: _userController.live,
                         silence: _userController.silence,
                         headerControllerBuilder: getHeaderController,
@@ -348,22 +356,6 @@ class _MemberPageState extends State<MemberPage> {
     PopupMenuButton(
       icon: const Icon(Icons.more_vert),
       itemBuilder: (_) => <PopupMenuEntry>[
-        if (_mid > 0 && _userController.account.mid != _mid)
-          PopupMenuItem(
-            onTap: () => showUpCategoryPicker(
-              context,
-              mid: _mid,
-              name: _userController.username,
-            ),
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.folder_outlined, size: 19),
-                SizedBox(width: 10),
-                Text('归类 UP 主'),
-              ],
-            ),
-          ),
         if (_userController.account.mid != _mid) ...[
           PopupMenuItem(
             onTap: () => _userController.blockUser(context),
