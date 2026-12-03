@@ -7,10 +7,12 @@ import 'package:PiliPlus/common/widgets/view_safe_area.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/models/member/tags.dart';
 import 'package:PiliPlus/pages/common/fab_mixin.dart';
+import 'package:PiliPlus/pages/follow/category_preview/view.dart';
 import 'package:PiliPlus/pages/follow/child/child_controller.dart';
 import 'package:PiliPlus/pages/follow/child/child_view.dart';
 import 'package:PiliPlus/pages/follow/controller.dart';
 import 'package:PiliPlus/pages/follow_tag_sort/view.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/parse_int.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -98,6 +100,14 @@ class _FollowPageState extends State<FollowPage>
           }),
     actions: _followController.isOwner
         ? [
+            if (Accounts.main.isLogin)
+              IconButton(
+                onPressed: () => Get.to(
+                  () => FollowCategoryPreviewPage(mid: _followController.mid),
+                ),
+                icon: const Icon(Icons.account_tree_outlined),
+                tooltip: '关注分类树（测试）',
+              ),
             IconButton(
               onPressed: () => RequestUtils.createFavTag(
                 context,
