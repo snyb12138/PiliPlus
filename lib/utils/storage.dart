@@ -24,6 +24,7 @@ abstract final class GStorage {
   static late final Box<int> watchProgress;
   static late final Box<Uint8List>? reply;
   static late final Box<String> jmReadingList;
+  static late final Box<String> upCategories;
 
   static Future<void> init() async {
     Hive.init(path.join(appSupportDirPath, 'hive'));
@@ -57,6 +58,7 @@ abstract final class GStorage {
       Hive.openBox('video').then((res) => video = res),
       // Keep comment sources out of general settings backup and sync.
       Hive.openBox<String>('jmReadingList').then((res) => jmReadingList = res),
+      Hive.openBox<String>('upCategories').then((res) => upCategories = res),
       Accounts.init(),
       Hive.openBox<int>(
         'watchProgress',
@@ -121,6 +123,7 @@ abstract final class GStorage {
       Accounts.account.compact(),
       watchProgress.compact(),
       jmReadingList.compact(),
+      upCategories.compact(),
       ?reply?.compact(),
     ]);
   }
@@ -135,6 +138,7 @@ abstract final class GStorage {
       Accounts.account.close(),
       watchProgress.close(),
       jmReadingList.close(),
+      upCategories.close(),
       ?reply?.close(),
     ]);
   }
@@ -149,6 +153,7 @@ abstract final class GStorage {
       Accounts.clear(),
       watchProgress.clear(),
       jmReadingList.clear(),
+      upCategories.clear(),
       ?reply?.clear(),
     ]);
   }

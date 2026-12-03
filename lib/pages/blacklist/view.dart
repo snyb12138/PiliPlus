@@ -15,6 +15,7 @@ import 'package:PiliPlus/models/common/image_type.dart';
 import 'package:PiliPlus/models_new/blacklist/list.dart';
 import 'package:PiliPlus/pages/blacklist/controller.dart';
 import 'package:PiliPlus/pages/search/widgets/search_text.dart';
+import 'package:PiliPlus/pages/video_purify/up_categories_page.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/services.dart' show FilteringTextInputFormatter;
@@ -73,6 +74,11 @@ class _BlackListPageState extends State<BlackListPage>
       appBar: AppBar(
         title: const Text('黑名单管理'),
         actions: [
+          IconButton(
+            tooltip: 'UP 主分类名单',
+            onPressed: () => openUpCategories(context),
+            icon: const Icon(Icons.folder_outlined),
+          ),
           IconButton(
             tooltip: '导出完整UP主黑名单',
             onPressed: _exportAllBlackMidsFile,
