@@ -8,8 +8,11 @@ import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/up_category_store.dart';
+import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
+
+enum _TreeAction { child, sibling, parent, rename, dissolve, delete }
 
 class FollowCategoryPreviewPage extends StatefulWidget {
   const FollowCategoryPreviewPage({super.key, required this.mid});
@@ -27,7 +30,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   int _nextPage = 1;
   int? _total;
   int _request = 0;
-  bool _loading = false, _atEnd = false;
+  bool _loading = false, _atEnd = false, _saving = false;
   String? _error;
   ({int id, int request})? _focus;
 
@@ -84,6 +87,173 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
 
   void _locate(int id) => setState(() => _focus = (id: id, request: ++_request));
 
+  Future<void> _save(
+    UpCategories Function(UpCategories) edit, {
+    bool focusNew = false,
+    int? focus,
+  }) async {
+    if (_saving || !_isOwner) return;
+    setState(() => _saving = true);
+    try {
+      await UpCategoryStore.update((state) {
+        final next = edit(state);
+        if (focusNew) {
+          final previousIds = {for (final node in state.nodes) node.id};
+          focus = next.nodes.firstWhere((node) => !previousIds.contains(node.id)).id;
+        }
+        return next;
+      });
+      if (!mounted) return;
+      final target = focus;
+      if (target != null && UpCategoryStore.state.value.pathTo(target) != null) {
+        _locate(target);
+      } else {
+        setState(() => _focus = null);
+      }
+    } on FormatException catch (error) {
+      if (mounted) SmartDialog.showToast(error.message);
+    } catch (_) {
+      if (mounted) SmartDialog.showToast('分类保存失败，请重试');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _nameAndSave(
+    String title,
+    UpCategories Function(UpCategories, String) edit, {
+    String initial = '',
+    int? focus,
+  }) async {
+    if (_saving || !_isOwner) return;
+    final form = GlobalKey<FormState>();
+    var draft = initial;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        void confirm() {
+          if (form.currentState?.validate() == true) Navigator.pop(context, draft);
+        }
+
+        return AlertDialog(
+          title: Text(title),
+          scrollable: true,
+          content: Form(
+            key: form,
+            child: TextFormField(
+              initialValue: initial,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '分类名'),
+              onChanged: (value) => draft = value,
+              onFieldSubmitted: (_) => confirm(),
+              validator: (value) => UpCategories.normalizeName(value ?? '') == null
+                  ? '请输入 1–60 个字符，不可换行'
+                  : null,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('取消'),
+            ),
+            FilledButton(onPressed: confirm, child: const Text('保存')),
+          ],
+        );
+      },
+    );
+    if (name != null && mounted) {
+      await _save((data) => edit(data, name), focusNew: focus == null, focus: focus);
+    }
+  }
+
+  Future<void> _createRoot() =>
+      _nameAndSave('新增一级分类', (data, name) => data.create(name));
+
+  Future<void> _editNode(int id) async {
+    if (_saving || !_isOwner) return;
+    final data = UpCategoryStore.state.value;
+    final path = data.pathTo(id);
+    if (path == null) return;
+    final node = path.last;
+    final action = await showDialog<_TreeAction>(
+      context: context,
+      builder: (context) {
+        Widget option(_TreeAction action, String title, {bool enabled = true}) =>
+            ListTile(
+              title: Text(title),
+              enabled: enabled,
+              onTap: enabled ? () => Navigator.pop(context, action) : null,
+            );
+
+        return SimpleDialog(
+          title: Text(node.name),
+          children: [
+            option(
+              _TreeAction.child,
+              '新增子分类',
+              enabled: path.length < UpCategories.maxDepth,
+            ),
+            option(_TreeAction.sibling, '在后面插入同级分类'),
+            option(_TreeAction.parent, '在上方插入一级', enabled: data.canInsertParent(id)),
+            option(_TreeAction.rename, '重命名'),
+            if (node.children.isNotEmpty)
+              option(_TreeAction.dissolve, '解散此分类（保留子类）'),
+            option(_TreeAction.delete, node.children.isEmpty ? '删除分类' : '删除整个分支'),
+          ],
+        );
+      },
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _TreeAction.child:
+        await _nameAndSave('新增子分类', (data, name) => data.create(name, parentId: id));
+      case _TreeAction.sibling:
+        await _nameAndSave('插入同级分类', (data, name) => data.insertSibling(id, name));
+      case _TreeAction.parent:
+        await _nameAndSave('插入上级分类', (data, name) => data.insertParent(id, name));
+      case _TreeAction.rename:
+        await _nameAndSave(
+          '重命名分类',
+          (data, name) => data.rename(id, name),
+          initial: node.name,
+          focus: id,
+        );
+      case _TreeAction.dissolve:
+      case _TreeAction.delete:
+        final dissolve = action == _TreeAction.dissolve;
+        final text = dissolve
+            ? '仅移除此分类及其直接归属。子类会提升一级，子类成员不变。'
+            : node.children.isEmpty
+            ? '仅移除此分类及对应归属。'
+            : '此分类、全部子类及其对应归属都会被移除。';
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('${dissolve ? '解散' : '删除'}「${node.name}」？'),
+            content: Text('$text 不会取消关注或修改屏蔽状态。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(dissolve ? '解散' : '删除'),
+              ),
+            ],
+          ),
+        );
+        if (mounted && confirmed == true) {
+          await _save(
+            (data) => dissolve ? data.dissolve(id) : data.delete(id),
+            focus: dissolve
+                ? node.children.firstOrNull?.id
+                : path.length > 1 ? path[path.length - 2].id : null,
+          );
+        }
+    }
+  }
+
   Widget _followList(UpCategories categories) {
     final groups = groupLoadedFollows(
       categories,
@@ -96,7 +266,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
       children: [
         ListTile(
           title: Text('已加载 ${_follows.length}${total == null ? '' : ' / $total'} 位关注'),
-          subtitle: const Text('点击已分类 UP 主定位；分类仅在本机读取'),
+          subtitle: const Text('点击已分类 UP 主定位；分类仅在本机保存'),
           trailing: IconButton(
             tooltip: '刷新关注',
             onPressed: _loading ? null : () => _load(refresh: true),
@@ -111,7 +281,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                 SliverToBoxAdapter(
                   child: ColoredBox(
                     color: group.id == null
-                        ? colors.tertiaryContainer
+                        ? colors.surfaceContainer
                         : colors.surfaceContainerHigh,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -119,7 +289,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                         '${group.path} · ${group.members.length}',
                         style: TextStyle(
                           color: group.id == null
-                              ? colors.onTertiaryContainer
+                              ? colors.tertiary
                               : colors.onSurface,
                         ),
                       ),
@@ -146,6 +316,10 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       selected: id != null && _focus?.id == id,
+                      selectedTileColor: Color.alphaBlend(
+                        colors.primary.withValues(alpha: 0.12),
+                        colors.surface,
+                      ),
                       onTap: id == null ? () => _profile(item.mid) : () => _locate(id),
                       trailing: id == null ? null : IconButton(
                         tooltip: '打开 UP 主主页',
@@ -190,7 +364,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('关注分类树 · 只读测试')),
+    appBar: AppBar(title: const Text('关注分类树 · 编辑测试')),
     body: SafeArea(
       child: !_isOwner
           ? const Center(child: Text('请使用当前登录账号查看自己的关注'))
@@ -211,7 +385,12 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                         const Divider(height: 1),
                       Expanded(
                         flex: wide ? 2 : 1,
-                        child: FollowCategoryCanvas(data: data, focus: _focus),
+                        child: FollowCategoryCanvas(
+                          data: data,
+                          focus: _focus,
+                          onCreateRoot: _saving ? null : _createRoot,
+                          onEditNode: _saving ? null : _editNode,
+                        ),
                       ),
                     ],
                   );

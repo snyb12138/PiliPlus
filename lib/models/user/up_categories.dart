@@ -122,6 +122,86 @@ class UpCategories {
 
   UpCategories delete(int id) => _update((e) => e.id == id ? null : e);
 
+  /// Insert an empty category immediately after this one at the same level.
+  UpCategories insertSibling(int id, String name) => _replaceCategory(
+    id,
+    (node, siblings) => [
+      node,
+      UpCategory._(_nextId, _requireName(name, siblings), const [], const []),
+    ],
+    allocatesId: true,
+  );
+
+  static int _height(UpCategory node) {
+    var height = 1;
+    for (final child in node.children) {
+      final candidate = 1 + _height(child);
+      if (candidate > height) height = candidate;
+    }
+    return height;
+  }
+
+  bool canInsertParent(int id) {
+    final path = pathTo(id);
+    return path != null && path.length + _height(path.last) <= maxDepth;
+  }
+
+  /// Insert an empty parent above the whole branch, retaining node IDs.
+  UpCategories insertParent(int id, String name) {
+    if (!canInsertParent(id)) {
+      if (pathTo(id) == null) throw const FormatException('分类已删除');
+      throw const FormatException('插入上级会使分类超过三级');
+    }
+    return _replaceCategory(
+      id,
+      (node, siblings) => [
+        UpCategory._(
+          _nextId,
+          _requireName(name, siblings, except: id),
+          const [],
+          List.unmodifiable([node]),
+        ),
+      ],
+      allocatesId: true,
+    );
+  }
+
+  /// Remove just this category and its direct labels, promoting its children.
+  UpCategories dissolve(int id) => _replaceCategory(id, (node, siblings) {
+    for (final child in node.children) {
+      if (siblings.any(
+        (peer) => peer.id != id &&
+            peer.name.toLowerCase() == child.name.toLowerCase(),
+      )) {
+        throw FormatException('提升后会出现同名分类「${child.name}」，请先重命名');
+      }
+    }
+    return node.children;
+  });
+
+  UpCategories _replaceCategory(
+    int id,
+    List<UpCategory> Function(UpCategory, List<UpCategory>) replacement, {
+    bool allocatesId = false,
+  }) {
+    final path = pathTo(id);
+    if (path == null) throw const FormatException('分类已删除');
+    final parent = path.length == 1 ? null : path[path.length - 2];
+    final siblings = parent?.children ?? categories;
+    final newSiblings = List<UpCategory>.unmodifiable([
+      for (final node in siblings)
+        if (node.id == id) ...replacement(node, siblings) else node,
+    ]);
+    final roots = parent == null
+        ? newSiblings
+        : _update(
+            (node) => node.id == parent.id
+                ? node._copyWith(children: newSiblings)
+                : node,
+          ).categories;
+    return UpCategories._(roots, _nextId + (allocatesId ? 1 : 0));
+  }
+
   Set<int> memberships(int mid) => {
     for (final category in nodes)
       if (category.members.any((member) => member.mid == mid)) category.id,

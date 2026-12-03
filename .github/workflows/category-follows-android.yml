@@ -6,6 +6,7 @@ on:
     paths:
       - '.github/workflows/category-follows-android.yml'
       - 'lib/pages/follow/**'
+      - 'lib/models/user/up_categories.dart'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       - 'test/pages/follow/**'
@@ -40,11 +41,11 @@ jobs:
       - name: Apply existing Android build patches
         shell: pwsh
         run: lib/scripts/patch.ps1 android
-      - name: Validate local membership joining and tree focus
+      - name: Validate category edits, focus and dark mode
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libgtk-3-dev libx11-dev libxi-dev
-          flutter analyze --no-pub lib/pages/follow/view.dart lib/pages/follow/category_preview test/pages/follow
+          flutter analyze --no-pub lib/pages/follow/view.dart lib/pages/follow/category_preview lib/models/user/up_categories.dart test/pages/follow
           flutter test --no-pub test/pages/follow/category_preview_test.dart test/models/user/up_categories_test.dart
       - name: Select install mode
         shell: bash

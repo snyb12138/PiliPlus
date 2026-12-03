@@ -2,6 +2,7 @@ import 'package:PiliPlus/models/user/up_categories.dart';
 import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:graphview/GraphView.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -60,5 +61,90 @@ void main() {
     expect(middle, findsOneWidget);
     expect(leaf.hitTestable(), findsOneWidget);
     expect(data.encodeStorage(), snapshot);
+  });
+
+  test('insertion keeps category IDs, member labels, size limit and on-disk data', () {
+    final updated = data
+        .insertSibling(1, '读书')
+        .insertParent(4, '创作');
+    expect(updated.categories.map((node) => node.name), ['科技', '读书', '创作']);
+    expect(updated.pathTo(4)!.map((node) => node.name), ['创作', '音乐']);
+    expect(updated.memberships(101), {1, 3});
+    expect(updated.memberships(103), {4});
+    expect(updated.canInsertParent(1), isFalse);
+    expect(() => updated.insertParent(2, '中间层'), throwsFormatException);
+    expect(() => updated.create('第四级', parentId: 3), throwsFormatException);
+    expect(() => updated.insertSibling(1, '读书'), throwsFormatException);
+    final encoded = updated.encodeStorage();
+    expect(UpCategories.decodeStorage(encoded).encodeStorage(), encoded);
+  });
+
+  test('dissolve promotes child branches; delete removes only subtree labels', () {
+    final dissolved = data.dissolve(1);
+    expect(dissolved.categories.map((node) => node.id), [2, 4]);
+    expect(dissolved.pathTo(3)!.map((node) => node.id), [2, 3]);
+    expect(dissolved.memberships(101), {3});
+    expect(dissolved.memberships(102), {3});
+    expect(data.delete(2).memberships(101), {1});
+    expect(data.delete(2).memberships(103), {4});
+    expect(data.memberships(101), {1, 3});
+    expect(() => data.create('软件').dissolve(1), throwsFormatException);
+  });
+
+  testWidgets('dark graph has visible edges and no artificial root edges', (tester) async {
+    final scheme = ColorScheme.fromSeed(
+      seedColor: Colors.indigo,
+      brightness: Brightness.dark,
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(colorScheme: scheme),
+        home: Scaffold(body: FollowCategoryCanvas(data: data, focus: null)),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final graph = tester.widget<GraphView>(find.byType(GraphView));
+    expect(graph.graph.nodes.map((node) => node.key!.value), [1, 2, 3, 4]);
+    expect(
+      graph.graph.edges.map((edge) => (
+        edge.source.key!.value,
+        edge.destination.key!.value,
+      )),
+      [(1, 2), (2, 3)],
+    );
+    final line = graph.paint!.color.computeLuminance();
+    final background = scheme.surfaceContainerLow.computeLuminance();
+    expect((line + 0.05) / (background + 0.05), greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('blank taps add roots but node taps, long presses and drags stay separate', (tester) async {
+    var rootRequests = 0;
+    int? editId;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FollowCategoryCanvas(
+            data: data,
+            focus: null,
+            onCreateRoot: () => rootRequests++,
+            onEditNode: (id) => editId = id,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final root = find.byKey(const ValueKey('follow-category-node-1'));
+    await tester.longPress(root);
+    expect(editId, 1);
+    expect(rootRequests, 0);
+    await tester.tap(root);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('follow-category-node-2')), findsNothing);
+    final viewport = tester.getRect(find.byType(InteractiveViewer));
+    final blank = viewport.bottomRight - const Offset(30, 30);
+    await tester.dragFrom(blank, const Offset(-64, -48));
+    expect(rootRequests, 0);
+    await tester.tapAt(blank);
+    expect(rootRequests, 1);
   });
 }

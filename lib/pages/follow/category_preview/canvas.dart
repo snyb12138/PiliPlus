@@ -20,7 +20,7 @@ class _Layout {
     }
 
     visit(data.categories, const []);
-    final expanded = visible(const {});
+    final expanded = visible(const {}, includeVirtualRoot: true);
     BuchheimWalkerAlgorithm(_config, null).run(expanded, 0, 0);
     final real = expanded.nodes.where((node) => node.key!.value != _root);
     final left = real.map((node) => node.x).reduce(math.min);
@@ -30,7 +30,6 @@ class _Layout {
     size = Size(right - left + 2 * _padding, bottom - top + 2 * _padding);
     final shift = Offset(_padding - left, _padding - top);
     positions = {
-      _root: Offset.zero,
       for (final node in real) node.key!.value as int: node.position + shift,
     };
     algorithm = _FixedLayout(size, positions, _config);
@@ -46,11 +45,11 @@ class _Layout {
   );
   late final Size size;
   late final Map<int, Offset> positions;
-  late final Algorithm algorithm;
+  late final _FixedLayout algorithm;
 
-  Graph visible(Set<int> collapsed) {
+  Graph visible(Set<int> collapsed, {bool includeVirtualRoot = false}) {
     final vertices = {
-      _root: Node.Id(_root),
+      if (includeVirtualRoot) _root: Node.Id(_root),
       for (final id in nodes.keys)
         if (!ancestors[id]!.any(collapsed.contains))
           id: Node.Id(id)..size = _tile,
@@ -60,19 +59,22 @@ class _Layout {
       ..addNodes(vertices.values.toList())
       ..addEdges([
         for (final id in vertices.keys)
-          if (id != _root)
+          if (id != _root &&
+              (includeVirtualRoot || ancestors[id]!.isNotEmpty))
             Edge(vertices[ancestors[id]!.lastOrNull ?? _root]!, vertices[id]!),
       ]);
   }
 }
 
 class _FixedLayout extends Algorithm {
-  _FixedLayout(this.size, this.positions, BuchheimWalkerConfiguration config) {
-    renderer = _Edges(config);
+  _FixedLayout(this.size, this.positions, BuchheimWalkerConfiguration config)
+    : edges = _Edges(config) {
+    renderer = edges;
   }
 
   final Size size;
   final Map<int, Offset> positions;
+  final _Edges edges;
 
   @override
   Size run(Graph? graph, double shiftX, double shiftY) {
@@ -92,24 +94,33 @@ class _FixedLayout extends Algorithm {
 class _Edges extends TreeEdgeRenderer {
   _Edges(super.configuration);
 
+  final accent = Paint()..strokeWidth = 2.4;
+  Set<int> path = const {};
+
   @override
-  void render(Canvas canvas, Graph graph, Paint paint) {
-    for (final edge in graph.edges) {
-      if (edge.source.key!.value != _root) renderEdge(canvas, edge, paint);
-    }
+  void renderEdge(Canvas canvas, Edge edge, Paint paint) {
+    super.renderEdge(
+      canvas,
+      edge,
+      path.contains(edge.destination.key!.value) ? accent : paint,
+    );
   }
 }
 
-/// Owns the viewport only: node clicks never write to the account or store.
+/// Owns the viewport; persistent edits are handled by the page.
 class FollowCategoryCanvas extends StatefulWidget {
   const FollowCategoryCanvas({
     super.key,
     required this.data,
     required this.focus,
+    this.onCreateRoot,
+    this.onEditNode,
   });
 
   final UpCategories data;
   final ({int id, int request})? focus;
+  final VoidCallback? onCreateRoot;
+  final ValueChanged<int>? onEditNode;
 
   @override
   State<FollowCategoryCanvas> createState() => _FollowCategoryCanvasState();
@@ -248,19 +259,32 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
     if (node == null) return const SizedBox.shrink();
     final colors = ColorScheme.of(context);
     final selected = _highlight == id;
+    final ancestor = _layout!.ancestors[_highlight]?.contains(id) ?? false;
     final collapsed = _collapsed.contains(id);
     final hasChildren = node.children.isNotEmpty;
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final base = colors.surfaceContainerHigh;
+    final fill = selected
+        ? Color.alphaBlend(colors.primary.withValues(alpha: dark ? 0.20 : 0.13), base)
+        : base;
+    void edit() => widget.onEditNode?.call(id);
     return SizedBox.fromSize(
       size: _tile,
       child: Material(
-        color: selected ? colors.primaryContainer : colors.surface,
+        color: fill,
         shape: RoundedRectangleBorder(
-          side: BorderSide(color: selected ? colors.primary : colors.outline),
+          side: BorderSide(
+            color: selected || ancestor ? colors.primary : colors.outlineVariant,
+            width: selected ? 2 : 1,
+          ),
           borderRadius: BorderRadius.circular(8),
         ),
         child: InkWell(
           key: ValueKey('follow-category-node-$id'),
           borderRadius: BorderRadius.circular(8),
+          onLongPress: widget.onEditNode == null ? null : edit,
+          onSecondaryTap: widget.onEditNode == null ? null : edit,
           onTap: () => setState(() {
             _highlight = id;
             if (hasChildren) {
@@ -269,16 +293,37 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
             }
           }),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
+            padding: const EdgeInsets.only(left: 10, right: 4),
             child: Row(
               children: [
                 Expanded(child: Text(
                   node.name,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: colors.onSurface,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                  ),
                 )),
                 if (hasChildren)
-                  Icon(collapsed ? Icons.chevron_right : Icons.expand_more),
+                  Icon(
+                    collapsed ? Icons.chevron_right : Icons.expand_more,
+                    color: colors.onSurfaceVariant,
+                    size: 18,
+                  ),
+                if (widget.onEditNode != null)
+                  SizedBox(
+                    width: 34,
+                    height: 44,
+                    child: IconButton(
+                      iconSize: 19,
+                      padding: EdgeInsets.zero,
+                      tooltip: '编辑${node.name}',
+                      color: colors.onSurfaceVariant,
+                      onPressed: edit,
+                      icon: const Icon(Icons.more_vert),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -290,15 +335,35 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
   @override
   Widget build(BuildContext context) {
     final layout = _layout;
+    final colors = ColorScheme.of(context);
     if (layout == null) {
-      return const Center(child: Text('还没有本地 UP 主分类'));
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('还没有本地 UP 主分类'),
+            if (widget.onCreateRoot case final create?)
+              TextButton(onPressed: create, child: const Text('新增一级分类')),
+          ],
+        ),
+      );
     }
+    final id = _highlight;
+    layout.algorithm.edges
+      ..path = id == null ? const {} : {...layout.ancestors[id]!, id}
+      ..accent.color = colors.primary;
     return Column(
       children: [
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             const Text('本地分类树'),
+            if (widget.onCreateRoot case final create?)
+              IconButton(
+                tooltip: '新增一级分类',
+                onPressed: create,
+                icon: const Icon(Icons.create_new_folder_outlined),
+              ),
             IconButton(
               tooltip: '缩小',
               onPressed: () => _zoom(0.8),
@@ -317,22 +382,29 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
             final viewport = constraints.biggest;
             if (viewport.isEmpty) return const SizedBox.shrink();
             final bounds = _updateBounds(viewport, layout);
-            return InteractiveViewer(
-              constrained: false,
-              alignment: Alignment.topLeft,
-              minScale: bounds.minScale,
-              maxScale: CameraBounds.maxScale,
-              boundaryMargin: const EdgeInsets.all(double.infinity),
-              transformationController: _transform,
-              child: SizedBox.fromSize(
-                size: layout.size,
-                child: ColoredBox(
-                  color: ColorScheme.of(context).surfaceContainerLowest,
-                  child: GraphView(
-                    graph: _graph!,
-                    algorithm: layout.algorithm,
-                    animated: false,
-                    builder: (node) => _node(context, node),
+            return ColoredBox(
+              color: colors.surfaceContainerLow,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onCreateRoot,
+                child: InteractiveViewer(
+                  constrained: false,
+                  alignment: Alignment.topLeft,
+                  minScale: bounds.minScale,
+                  maxScale: CameraBounds.maxScale,
+                  boundaryMargin: const EdgeInsets.all(double.infinity),
+                  transformationController: _transform,
+                  child: SizedBox.fromSize(
+                    size: layout.size,
+                    child: GraphView(
+                      graph: _graph!,
+                      algorithm: layout.algorithm,
+                      animated: false,
+                      paint: Paint()
+                        ..color = colors.outline
+                        ..strokeWidth = 1.6,
+                      builder: (node) => _node(context, node),
+                    ),
                   ),
                 ),
               ),
