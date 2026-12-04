@@ -114,12 +114,14 @@ class FollowCategoryCanvas extends StatefulWidget {
     required this.data,
     required this.focus,
     this.onCreateRoot,
+    this.onViewMembers,
     this.onEditNode,
   });
 
   final UpCategories data;
   final ({int id, int request})? focus;
   final VoidCallback? onCreateRoot;
+  final ValueChanged<int>? onViewMembers;
   final ValueChanged<int>? onEditNode;
 
   @override
@@ -277,7 +279,9 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
         child: InkWell(
           key: ValueKey('follow-category-node-$id'),
           borderRadius: BorderRadius.circular(8),
-          onLongPress: widget.onEditNode == null ? null : edit,
+          onLongPress: widget.onViewMembers == null
+              ? null
+              : () => widget.onViewMembers!(id),
           onSecondaryTap: widget.onEditNode == null ? null : edit,
           onTap: () => setState(() {
             _highlight = id;

@@ -1,6 +1,7 @@
 import 'package:PiliPlus/models/user/up_categories.dart';
 import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
+import 'package:PiliPlus/pages/follow/category_preview/members.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -47,26 +48,30 @@ void main() {
       .assign(102, 'UP B', {3})
       .assign(103, '不在已加载关注页中', {4});
 
-  test('only loaded follows join local category paths; the list deduplicates by UID', () {
-    final groups = groupLoadedFollows(data, [102, 101, 102, 104], (id) => id);
-    expect(groups.map((group) => group.path), ['科技', '科技 › 软件 › 开源', '未分类']);
-    expect(groups.map((group) => group.id), [1, 3, null]);
-    expect(groups.map((group) => group.members), [
-      [101],
-      [102, 101],
-      [104],
-    ]);
+  test('the follow pane omits members of any category and preserves loaded order', () {
+    final follows = [105, 102, 101, 103, 104, 105];
+    expect(
+      unclassifiedLoadedFollows(data, follows, (id) => id),
+      [105, 104],
+    );
+    final removed = data.removeMember(1, 101);
+    expect(unclassifiedLoadedFollows(removed, follows, (id) => id), [105, 104]);
+    expect(
+      unclassifiedLoadedFollows(removed.removeMember(3, 101), follows, (id) => id),
+      [105, 101, 104],
+    );
   });
 
-  test('empty follow slices and empty category stores do not synthesize matches', () {
-    expect(groupLoadedFollows(data, <int>[], (id) => id), isEmpty);
-    final group = groupLoadedFollows(
-      const UpCategories.empty(),
-      [0, 101, 101],
-      (id) => id,
-    ).single;
-    expect(group.id, isNull);
-    expect(group.members, [101]);
+  test('empty follow slices and empty category stores do not synthesize members', () {
+    expect(unclassifiedLoadedFollows(data, <int>[], (id) => id), isEmpty);
+    expect(
+      unclassifiedLoadedFollows(
+        const UpCategories.empty(),
+        [0, 101, 101],
+        (id) => id,
+      ),
+      [101],
+    );
   });
 
   testWidgets('focusing third-level membership unfolds ancestors without modifying data', (tester) async {
@@ -235,6 +240,7 @@ void main() {
   testWidgets('blank taps add roots but node taps, long presses and drags stay separate', (tester) async {
     var rootRequests = 0;
     int? editId;
+    int? viewId;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -242,6 +248,7 @@ void main() {
             data: data,
             focus: null,
             onCreateRoot: () => rootRequests++,
+            onViewMembers: (id) => viewId = id,
             onEditNode: (id) => editId = id,
           ),
         ),
@@ -250,6 +257,9 @@ void main() {
     await tester.pumpAndSettle();
     final root = find.byKey(const ValueKey('follow-category-node-1'));
     await tester.longPress(root);
+    expect(viewId, 1);
+    expect(editId, isNull);
+    await tester.tap(find.byTooltip('编辑科技'));
     expect(editId, 1);
     expect(rootRequests, 0);
     await tester.tap(root);
@@ -261,5 +271,46 @@ void main() {
     expect(rootRequests, 0);
     await tester.tapAt(blank);
     expect(rootRequests, 1);
+  });
+
+  testWidgets('member dialog shows only direct saved members even without a loaded follow page', (tester) async {
+    final categories = data.assign(106, null, {1});
+    int? openedProfile;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => FollowCategoryCanvas(
+              data: categories,
+              focus: null,
+              onViewMembers: (id) async {
+                openedProfile = await showFollowCategoryMembers(
+                  context,
+                  categories.pathTo(id)!,
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(_node(1));
+    await tester.pumpAndSettle();
+    expect(find.text('UP A'), findsOneWidget);
+    expect(find.text('UID 106'), findsOneWidget);
+    expect(find.text('UP B'), findsNothing);
+    await tester.tap(find.text('UID 106'));
+    await tester.pumpAndSettle();
+    expect(openedProfile, 106);
+
+    await tester.longPress(_node(4));
+    await tester.pumpAndSettle();
+    expect(find.text('不在已加载关注页中'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.longPress(_node(2));
+    await tester.pumpAndSettle();
+    expect(find.text('此分类没有直接成员。长按子分类可查看其 UP 主。'), findsOneWidget);
   });
 }

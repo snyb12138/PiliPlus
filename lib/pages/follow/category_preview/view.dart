@@ -5,6 +5,7 @@ import 'package:PiliPlus/models/user/up_categories.dart';
 import 'package:PiliPlus/models_new/follow/list.dart';
 import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
+import 'package:PiliPlus/pages/follow/category_preview/members.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/up_category_store.dart';
@@ -84,6 +85,17 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   }
 
   void _profile(int mid) => Get.toNamed('/member?mid=$mid');
+
+  Future<void> _viewMembers(int id) async {
+    final path = UpCategoryStore.state.value.pathTo(id);
+    if (path == null) return;
+    final mid = await showFollowCategoryMembers(
+      context,
+      path,
+      loadedName: (mid) => _follows[mid]?.uname,
+    );
+    if (mounted && mid != null) _profile(mid);
+  }
 
   void _locate(int id) => setState(() => _focus = (id: id, request: ++_request));
 
@@ -255,18 +267,21 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   }
 
   Widget _followList(UpCategories categories) {
-    final groups = groupLoadedFollows(
+    final unclassified = unclassifiedLoadedFollows(
       categories,
       _follows.values,
       (item) => item.mid,
     );
-    final colors = ColorScheme.of(context);
     final total = _total;
     return Column(
       children: [
         ListTile(
-          title: Text('已加载 ${_follows.length}${total == null ? '' : ' / $total'} 位关注'),
-          subtitle: const Text('点击已分类 UP 主定位；分类仅在本机保存'),
+          title: Text('未分类关注 · ${unclassified.length} 位'),
+          subtitle: Text(
+            '已加载 ${_follows.length}${total == null ? '' : ' / $total'} 位关注'
+            '\n长按分类查看成员',
+          ),
+          isThreeLine: true,
           trailing: IconButton(
             tooltip: '刷新关注',
             onPressed: _loading ? null : () => _load(refresh: true),
@@ -277,59 +292,34 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
           child: CustomScrollView(
             key: const PageStorageKey('follow-category-preview-list'),
             slivers: [
-              for (final group in groups) ...[
+              if (unclassified.isEmpty && !_loading && _follows.isNotEmpty)
                 SliverToBoxAdapter(
-                  child: ColoredBox(
-                    color: group.id == null
-                        ? colors.surfaceContainer
-                        : colors.surfaceContainerHigh,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                      child: Text(
-                        '${group.path} · ${group.members.length}',
-                        style: TextStyle(
-                          color: group.id == null
-                              ? colors.tertiary
-                              : colors.onSurface,
-                        ),
-                      ),
-                    ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(_atEnd ? '关注的 UP 主均已分类' : '已加载的关注均已分类'),
                   ),
                 ),
-                SliverList.builder(
-                  itemCount: group.members.length,
-                  itemBuilder: (_, index) {
-                    final item = group.members[index];
-                    final id = group.id;
-                    final name = item.uname;
-                    return ListTile(
-                      key: ValueKey((id, item.mid)),
-                      leading: PendantAvatar(
-                        item.face,
-                        size: 34,
-                        officialType: item.officialVerify?.type,
-                        onTap: () => _profile(item.mid),
-                      ),
-                      title: Text(
-                        name == null || name.isEmpty ? 'UID ${item.mid}' : name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      selected: id != null && _focus?.id == id,
-                      selectedTileColor: Color.alphaBlend(
-                        colors.primary.withValues(alpha: 0.12),
-                        colors.surface,
-                      ),
-                      onTap: id == null ? () => _profile(item.mid) : () => _locate(id),
-                      trailing: id == null ? null : IconButton(
-                        tooltip: '打开 UP 主主页',
-                        icon: const Icon(Icons.person_outline),
-                        onPressed: () => _profile(item.mid),
-                      ),
-                    );
-                  },
-                ),
-              ],
+              SliverList.builder(
+                itemCount: unclassified.length,
+                itemBuilder: (_, index) {
+                  final item = unclassified[index];
+                  final name = item.uname;
+                  return ListTile(
+                    key: ValueKey(item.mid),
+                    leading: PendantAvatar(
+                      item.face,
+                      size: 34,
+                      officialType: item.officialVerify?.type,
+                    ),
+                    title: Text(
+                      name == null || name.isEmpty ? 'UID ${item.mid}' : name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => _profile(item.mid),
+                  );
+                },
+              ),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.all(12),
@@ -389,6 +379,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                           data: data,
                           focus: _focus,
                           onCreateRoot: _saving ? null : _createRoot,
+                          onViewMembers: _viewMembers,
                           onEditNode: _saving ? null : _editNode,
                         ),
                       ),
