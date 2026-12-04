@@ -116,6 +116,8 @@ class FollowCategoryCanvas extends StatefulWidget {
     this.onCreateRoot,
     this.onViewMembers,
     this.onEditNode,
+    this.onToggleMembership,
+    this.selectedCategoryIds = const {},
   });
 
   final UpCategories data;
@@ -123,6 +125,8 @@ class FollowCategoryCanvas extends StatefulWidget {
   final VoidCallback? onCreateRoot;
   final ValueChanged<int>? onViewMembers;
   final ValueChanged<int>? onEditNode;
+  final ValueChanged<int>? onToggleMembership;
+  final Set<int> selectedCategoryIds;
 
   @override
   State<FollowCategoryCanvas> createState() => _FollowCategoryCanvasState();
@@ -254,7 +258,9 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
   Widget _node(BuildContext context, UpCategory node) {
     final id = node.id;
     final colors = ColorScheme.of(context);
-    final selected = _highlight == id;
+    final toggle = widget.onToggleMembership;
+    final assigned = widget.selectedCategoryIds.contains(id);
+    final selected = assigned || _highlight == id;
     final ancestor = _layout!.ancestors[_highlight]?.contains(id) ?? false;
     final collapsed = _collapsed.contains(id);
     final hasChildren = node.children.isNotEmpty;
@@ -265,6 +271,10 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
         ? Color.alphaBlend(colors.primary.withValues(alpha: dark ? 0.20 : 0.13), base)
         : base;
     void edit() => widget.onEditNode?.call(id);
+    void toggleFold() {
+      if (!_collapsed.add(id)) _collapsed.remove(id);
+    }
+
     return SizedBox.fromSize(
       size: _tile,
       child: Material(
@@ -283,26 +293,49 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
               ? null
               : () => widget.onViewMembers!(id),
           onSecondaryTap: widget.onEditNode == null ? null : edit,
-          onTap: () => setState(() {
-            _highlight = id;
-            if (hasChildren) {
-              if (!_collapsed.add(id)) _collapsed.remove(id);
-            }
-          }),
+          onTap: toggle != null
+              ? () => toggle(id)
+              : () => setState(() {
+                  _highlight = id;
+                  if (hasChildren) toggleFold();
+                }),
           child: Padding(
             padding: const EdgeInsets.only(left: 10, right: 4),
             child: Row(
               children: [
-                Expanded(child: Text(
-                  node.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: colors.onSurface,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                Expanded(
+                  child: Text(
+                    node.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colors.onSurface,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
                   ),
-                )),
-                if (hasChildren)
+                ),
+                if (toggle != null)
+                  Icon(
+                    assigned ? Icons.check_box : Icons.check_box_outline_blank,
+                    color: assigned ? colors.primary : colors.onSurfaceVariant,
+                    size: 18,
+                    semanticLabel: assigned ? '已归入' : '未归入',
+                  ),
+                if (hasChildren && toggle != null)
+                  SizedBox(
+                    width: 30,
+                    height: 44,
+                    child: IconButton(
+                      tooltip: collapsed ? '展开${node.name}' : '折叠${node.name}',
+                      icon: Icon(
+                        collapsed ? Icons.chevron_right : Icons.expand_more,
+                      ),
+                      iconSize: 18,
+                      padding: EdgeInsets.zero,
+                      onPressed: () => setState(toggleFold),
+                    ),
+                  )
+                else if (hasChildren)
                   Icon(
                     collapsed ? Icons.chevron_right : Icons.expand_more,
                     color: colors.onSurfaceVariant,
@@ -398,7 +431,9 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
               color: colors.surfaceContainerLow,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: widget.onCreateRoot,
+                onTap: widget.onToggleMembership == null
+                    ? widget.onCreateRoot
+                    : null,
                 child: InteractiveViewer(
                   constrained: false,
                   alignment: Alignment.topLeft,

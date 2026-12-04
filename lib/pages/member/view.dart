@@ -17,6 +17,7 @@ import 'package:PiliPlus/models_new/live/live_medal_wall/data.dart';
 import 'package:PiliPlus/models_new/space/space/reservation_card_list.dart';
 import 'package:PiliPlus/pages/coin_log/controller.dart';
 import 'package:PiliPlus/pages/exp_log/controller.dart';
+import 'package:PiliPlus/pages/follow/category_preview/profile_sequence.dart';
 import 'package:PiliPlus/pages/log_table/view.dart';
 import 'package:PiliPlus/pages/login_devices/view.dart';
 import 'package:PiliPlus/pages/login_log/controller.dart';
@@ -61,6 +62,8 @@ class _MemberPageState extends State<MemberPage> {
   late final int _mid;
   late final String _heroTag;
   late final MemberController _userController;
+  late final FollowCategoryProfileSequence? _categorySequence;
+  bool _advancing = false;
   PageController? _headerController;
   PageController getHeaderController() =>
       _headerController ??= PageController();
@@ -69,6 +72,10 @@ class _MemberPageState extends State<MemberPage> {
   void initState() {
     super.initState();
     _mid = int.tryParse(Get.parameters['mid']!) ?? -1;
+    final arguments = Get.arguments;
+    _categorySequence = arguments is FollowCategoryProfileSequence
+        ? arguments
+        : null;
     _heroTag = Utils.makeHeroTag(_mid);
     _userController = Get.put(
       MemberController(mid: _mid),
@@ -93,7 +100,7 @@ class _MemberPageState extends State<MemberPage> {
       color: theme.surface,
       child: Obx(
         () => switch (_userController.loadingState.value) {
-          Loading() => m3eLoading,
+          Loading() => _withSequenceNavigation(m3eLoading),
           Success(:final response) => ExtendedNestedScrollView(
             onlyOneScrollInBody: true,
             key: _userController.scrollKey,
@@ -116,7 +123,7 @@ class _MemberPageState extends State<MemberPage> {
                         onFollow: () => _userController.onFollow(context),
                         onEditCategories:
                             _mid > 0 && _userController.account.mid != _mid
-                            ? () => showUpCategoryPicker(
+                            ? () => showUpCategoryCanvasPicker(
                                 context,
                                 mid: _mid,
                                 name: _userController.username,
@@ -172,13 +179,59 @@ class _MemberPageState extends State<MemberPage> {
                   )
                 : scrollableError,
           ),
-          Error(:final errMsg) => scrollErrorWidget(
-            errMsg: errMsg,
-            onReload: _userController.onReload,
+          Error(:final errMsg) => _withSequenceNavigation(
+            scrollErrorWidget(
+              errMsg: errMsg,
+              onReload: _userController.onReload,
+            ),
           ),
         },
       ),
     );
+  }
+
+  Widget _withSequenceNavigation(Widget body) {
+    if (_categorySequence == null) return body;
+    return Column(
+      children: [
+        AppBar(actions: [_nextProfileButton()]),
+        Expanded(child: body),
+      ],
+    );
+  }
+
+  Widget _nextProfileButton() => IconButton(
+    tooltip: '下一位未分类 UP 主',
+    onPressed: _advancing ? null : _nextCategoryProfile,
+    icon: _advancing
+        ? const SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          )
+        : const Icon(Icons.navigate_next),
+  );
+
+  Future<void> _nextCategoryProfile() async {
+    final sequence = _categorySequence;
+    if (sequence == null || _advancing) return;
+    setState(() => _advancing = true);
+    var replaced = false;
+    try {
+      final next = await sequence.resolveNext(_mid);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      if (next == null) {
+        SmartDialog.showToast('列表中没有下一位未分类 UP 主');
+      } else {
+        sequence.replace(next);
+        replaced = true;
+      }
+    } catch (_) {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        SmartDialog.showToast('加载下一位失败，请重试');
+      }
+    } finally {
+      if (!replaced && mounted) setState(() => _advancing = false);
+    }
   }
 
   Widget _reserveBtn(List<ReservationCardItem> list, ColorScheme theme) {
@@ -344,6 +397,7 @@ class _MemberPageState extends State<MemberPage> {
   }
 
   List<Widget> _actions(ColorScheme theme) => [
+    if (_categorySequence != null) _nextProfileButton(),
     if (_userController.reserves?.isNotEmpty ?? false)
       _reserveBtn(_userController.reserves!, theme),
     IconButton(

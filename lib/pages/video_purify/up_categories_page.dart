@@ -3,6 +3,7 @@ import 'package:PiliPlus/common/widgets/dialog/export_import.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/http/black.dart';
 import 'package:PiliPlus/models/user/up_categories.dart';
+import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/up_category_store.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -143,6 +144,132 @@ Future<void> showUpCategoryPicker(
       ],
     ),
   );
+}
+
+Future<void> showUpCategoryCanvasPicker(
+  BuildContext context, {
+  required int mid,
+  String? name,
+}) async {
+  final selected = {...UpCategoryStore.state.value.memberships(mid)};
+  var saving = false;
+  await showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setDialogState) => PopScope(
+        canPop: !saving,
+        child: Dialog(
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 20,
+          ),
+          child: SizedBox(
+            width: 920,
+            height: MediaQuery.sizeOf(context).height * 0.80,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ListTile(
+                  title: const Text('归类 UP 主'),
+                  subtitle: Text(
+                    '${name?.isNotEmpty == true ? '$name · ' : ''}UID $mid'
+                    '\n点节点勾选，点箭头展开或折叠；可多选',
+                  ),
+                  isThreeLine: true,
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: AbsorbPointer(
+                    absorbing: saving,
+                    child: ValueListenableBuilder<UpCategories>(
+                      valueListenable: UpCategoryStore.state,
+                      builder: (context, data, _) => FollowCategoryCanvas(
+                        data: data,
+                        focus: null,
+                        selectedCategoryIds: selected,
+                        onToggleMembership: (id) => setDialogState(() {
+                          if (!selected.add(id)) selected.remove(id);
+                        }),
+                        onCreateRoot: () => _editCategory(context),
+                        onEditNode: (id) => _editCanvasCategory(context, id),
+                      ),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: saving ? null : () => Navigator.pop(context),
+                        child: const Text('取消'),
+                      ),
+                      FilledButton(
+                        onPressed: saving
+                            ? null
+                            : () async {
+                                setDialogState(() => saving = true);
+                                final saved = await _update(
+                                  (state) => state.assign(mid, name, selected),
+                                );
+                                if (!context.mounted) return;
+                                if (saved) {
+                                  Navigator.pop(context);
+                                } else {
+                                  setDialogState(() => saving = false);
+                                }
+                              },
+                        child: Text(saving ? '保存中…' : '完成'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _editCanvasCategory(BuildContext context, int id) async {
+  final path = UpCategoryStore.state.value.pathTo(id);
+  if (path == null) return;
+  final category = path.last;
+  final action = await showDialog<_CategoryAction>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: Text(category.name),
+      children: [
+        if (path.length < UpCategories.maxDepth)
+          ListTile(
+            onTap: () => Navigator.pop(context, _CategoryAction.addChild),
+            title: const Text('新建子分类'),
+          ),
+        ListTile(
+          onTap: () => Navigator.pop(context, _CategoryAction.rename),
+          title: const Text('重命名分类'),
+        ),
+        ListTile(
+          onTap: () => Navigator.pop(context, _CategoryAction.delete),
+          title: const Text('删除分类'),
+        ),
+      ],
+    ),
+  );
+  if (!context.mounted || action == null) return;
+  switch (action) {
+    case _CategoryAction.addChild:
+      await _editCategory(context, parent: category);
+    case _CategoryAction.rename:
+      await _editCategory(context, category: category);
+    case _CategoryAction.delete:
+      await _deleteCategory(context, category);
+  }
 }
 
 enum _CategoryAction { addChild, rename, delete }

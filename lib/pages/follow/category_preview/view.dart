@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:PiliPlus/common/widgets/pendant_avatar.dart';
 import 'package:PiliPlus/http/follow.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -6,6 +8,7 @@ import 'package:PiliPlus/models_new/follow/list.dart';
 import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
 import 'package:PiliPlus/pages/follow/category_preview/members.dart';
+import 'package:PiliPlus/pages/follow/category_preview/profile_sequence.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/up_category_store.dart';
@@ -31,60 +34,121 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   int _nextPage = 1;
   int? _total;
   int _request = 0;
-  bool _loading = false, _atEnd = false, _saving = false;
+  Future<void>? _loading;
+  bool _atEnd = false, _saving = false;
+  bool _retryRefresh = false;
   String? _error;
   ({int id, int request})? _focus;
+  late final _profileSequence = FollowCategoryProfileSequence(_nextProfile);
+  late final bool _observesCategories;
 
   bool get _isOwner => Accounts.main.isLogin && Accounts.main.mid == widget.mid;
 
   @override
   void initState() {
     super.initState();
-    _load(refresh: true);
+    _observesCategories = _isOwner;
+    if (_observesCategories) {
+      UpCategoryStore.state.addListener(_categoriesChanged);
+      unawaited(_load(refresh: true));
+    }
   }
 
-  Future<void> _load({bool refresh = false}) async {
-    if (_loading || !_isOwner) return;
-    final page = refresh ? 1 : _nextPage;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  @override
+  void dispose() {
+    if (_observesCategories) {
+      UpCategoryStore.state.removeListener(_categoriesChanged);
+    }
+    super.dispose();
+  }
+
+  void _categoriesChanged() {
+    if (_error == null && _loading == null) unawaited(_load());
+  }
+
+  bool _needsPage(int? after) => needsUnclassifiedFollowPage(
+    UpCategoryStore.state.value,
+    _follows.keys,
+    atEnd: _atEnd,
+    after: after,
+  );
+
+  Future<void> _load({bool refresh = false, int? after}) async {
+    while (true) {
+      final pending = _loading;
+      if (pending == null) break;
+      await pending;
+    }
+    if (!mounted || !_isOwner || (!refresh && !_needsPage(after))) return;
+    final job = _fillWindow(refresh: refresh, after: after);
+    setState(() => _loading = job);
+    await job;
+    _loading = null;
+    if (mounted) {
+      setState(() {});
+      if (_error == null && after != null) unawaited(_load());
+    }
+  }
+
+  Future<void> _fillWindow({required bool refresh, int? after}) async {
+    _error = null;
+    _retryRefresh = refresh;
+    var page = refresh ? 1 : _nextPage;
     try {
-      final result = await FollowHttp.followings(
-        vmid: widget.mid,
-        pn: page,
-        orderType: _orderType,
-      );
-      if (!mounted || !_isOwner) return;
-      switch (result) {
-        case Success(:final response):
+      do {
+        final result = await FollowHttp.followings(
+          vmid: widget.mid,
+          pn: page,
+          ps: unclassifiedFollowWindowSize,
+          orderType: _orderType,
+        );
+        if (!mounted || !_isOwner) return;
+        if (result case Success(:final response)) {
           final items = response.list ?? const <FollowItemModel>[];
-          final next = refresh ? <int, FollowItemModel>{} : {..._follows};
+          final next = page == 1 ? <int, FollowItemModel>{} : _follows;
           for (final item in items) {
             if (item.mid > 0) next.putIfAbsent(item.mid, () => item);
           }
-          final total = response.total;
           setState(() {
-            _atEnd = items.isEmpty ||
-                (total != null && next.length >= total);
+            final total = response.total ?? (page == 1 ? null : _total);
             _follows = next;
             _total = total;
             _nextPage = page + 1;
+            _atEnd =
+                items.isEmpty ||
+                (total == null
+                    ? items.length < unclassifiedFollowWindowSize
+                    : page * unclassifiedFollowWindowSize >= total);
+            _retryRefresh = false;
           });
-        case Error(:final errMsg):
-          setState(() => _error = errMsg ?? '关注列表加载失败');
-        case Loading():
-          break;
-      }
+          page++;
+        } else {
+          _error = result is Error ? result.errMsg ?? '关注列表加载失败' : '关注列表加载失败';
+          return;
+        }
+      } while (_needsPage(after));
     } catch (_) {
-      if (mounted) setState(() => _error = '关注列表加载失败，请重试');
-    } finally {
-      if (mounted) setState(() => _loading = false);
+      _error = '关注列表加载失败，请重试';
     }
   }
 
   void _profile(int mid) => Get.toNamed('/member?mid=$mid');
+
+  Future<int?> _nextProfile(int currentMid) async {
+    int? next() => nextUnclassifiedFollow(
+      UpCategoryStore.state.value,
+      _follows.keys,
+      currentMid,
+    );
+
+    if (!mounted || !_isOwner || !_follows.containsKey(currentMid)) return null;
+    if (next() case final mid?) return mid;
+    await _load(after: currentMid);
+    if (!mounted || !_isOwner) return null;
+    final mid = next();
+    if (mid == null && _error != null) throw StateError(_error!);
+    return mid;
+  }
 
   Future<void> _viewMembers(int id) async {
     final path = UpCategoryStore.state.value.pathTo(id);
@@ -271,8 +335,9 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
       categories,
       _follows.values,
       (item) => item.mid,
-    );
+    ).take(unclassifiedFollowWindowSize).toList();
     final total = _total;
+    final loading = _loading != null;
     return Column(
       children: [
         ListTile(
@@ -284,7 +349,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
           isThreeLine: true,
           trailing: IconButton(
             tooltip: '刷新关注',
-            onPressed: _loading ? null : () => _load(refresh: true),
+            onPressed: loading ? null : () => _load(refresh: true),
             icon: const Icon(Icons.refresh),
           ),
         ),
@@ -292,11 +357,11 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
           child: CustomScrollView(
             key: const PageStorageKey('follow-category-preview-list'),
             slivers: [
-              if (unclassified.isEmpty && !_loading && _follows.isNotEmpty)
-                SliverToBoxAdapter(
+              if (unclassified.isEmpty && _atEnd && _follows.isNotEmpty)
+                const SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(_atEnd ? '关注的 UP 主均已分类' : '已加载的关注均已分类'),
+                    padding: EdgeInsets.all(16),
+                    child: Text('关注的 UP 主均已分类'),
                   ),
                 ),
               SliverList.builder(
@@ -316,7 +381,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    onTap: () => _profile(item.mid),
+                    onTap: () => _profileSequence.open(item.mid),
                   );
                 },
               ),
@@ -324,24 +389,21 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Center(
-                    child: _loading
+                    child: loading
                         ? const CircularProgressIndicator()
                         : _error != null
                         ? Column(
                             children: [
                               Text(_error!),
                               TextButton(
-                                onPressed: () => _load(refresh: _nextPage == 1 || _atEnd),
+                                onPressed: () => _load(refresh: _retryRefresh),
                                 child: const Text('重试'),
                               ),
                             ],
                           )
                         : _atEnd
                         ? Text(_follows.isEmpty ? '没有关注的 UP 主' : '已加载全部关注')
-                        : TextButton(
-                            onPressed: _load,
-                            child: const Text('加载更多关注'),
-                          ),
+                        : const SizedBox.shrink(),
                   ),
                 ),
               ),

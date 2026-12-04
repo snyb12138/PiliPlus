@@ -2,12 +2,49 @@ import 'package:PiliPlus/models/user/up_categories.dart';
 import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
 import 'package:PiliPlus/pages/follow/category_preview/members.dart';
+import 'package:PiliPlus/pages/follow/category_preview/profile_sequence.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 final _links = find.byKey(const ValueKey('follow-category-links'));
 
 Finder _node(int id) => find.byKey(ValueKey('follow-category-node-$id'));
+
+class _SequenceTestController extends GetxController {}
+
+class _SequenceTestProfile extends StatefulWidget {
+  const _SequenceTestProfile(this.mid, this.onDispose, this.sequence);
+
+  final int mid;
+  final ValueChanged<int> onDispose;
+  final FollowCategoryProfileSequence sequence;
+
+  @override
+  State<_SequenceTestProfile> createState() => _SequenceTestProfileState();
+}
+
+class _SequenceTestProfileState extends State<_SequenceTestProfile> {
+  @override
+  void initState() {
+    super.initState();
+    Get.put(_SequenceTestController(), tag: 'test-profile-${widget.mid}');
+  }
+
+  @override
+  void dispose() {
+    widget.onDispose(widget.mid);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: TextButton(
+      onPressed: () => widget.sequence.replace(widget.mid + 1),
+      child: Text('UP ${widget.mid}'),
+    ),
+  );
+}
 
 CategoryTreeLinkPainter _painter(WidgetTester tester) =>
     tester.widget<CustomPaint>(_links).painter! as CategoryTreeLinkPainter;
@@ -72,6 +109,152 @@ void main() {
       ),
       [101],
     );
+  });
+
+  test(
+    'the queue refills after assignment and stops at the end of follows',
+    () {
+      var tree = const UpCategories.empty().create('已归类');
+      final ids = List.generate(60, (i) => i + 1);
+      for (final id in ids.take(20)) {
+        tree = tree.assign(id, 'UP $id', {1});
+      }
+      final firstPage = ids.take(20);
+      final secondPage = ids.take(40);
+      expect(
+        needsUnclassifiedFollowPage(tree, firstPage, atEnd: false),
+        isTrue,
+      );
+      expect(
+        needsUnclassifiedFollowPage(tree, secondPage, atEnd: false),
+        isFalse,
+      );
+      tree = tree.assign(21, 'UP 21', {1});
+      expect(
+        needsUnclassifiedFollowPage(tree, secondPage, atEnd: false),
+        isTrue,
+      );
+      expect(
+        needsUnclassifiedFollowPage(tree, secondPage, atEnd: true),
+        isFalse,
+      );
+      expect(
+        unclassifiedLoadedFollows(
+          tree,
+          ids,
+          (id) => id,
+        ).take(unclassifiedFollowWindowSize),
+        List.generate(20, (i) => i + 22),
+      );
+    },
+  );
+
+  test(
+    'next skips assigned follows and fetches beyond the tail without wrapping',
+    () {
+      final tree = data.assign(104, 'UP 104', {3});
+      final follows = [105, 102, 104, 106];
+      expect(nextUnclassifiedFollow(tree, follows, 105), 106);
+      expect(nextUnclassifiedFollow(tree, follows, 106), isNull);
+      expect(nextUnclassifiedFollow(tree, follows, 999), isNull);
+      expect(
+        needsUnclassifiedFollowPage(tree, follows, atEnd: false, after: 105),
+        isFalse,
+      );
+      expect(
+        needsUnclassifiedFollowPage(tree, follows, atEnd: false, after: 106),
+        isTrue,
+      );
+      expect(
+        needsUnclassifiedFollowPage(tree, follows, atEnd: true, after: 106),
+        isFalse,
+      );
+    },
+  );
+
+  testWidgets(
+    'next replaces and disposes each profile, with one back to the queue',
+    (tester) async {
+      final sequence = FollowCategoryProfileSequence((_) async => null);
+      final disposed = <int>[];
+      await tester.pumpWidget(
+        GetMaterialApp(
+          home: Scaffold(
+            body: TextButton(
+              onPressed: () => sequence.open(10),
+              child: const Text('待分类列表'),
+            ),
+          ),
+          getPages: [
+            GetPage(
+              name: '/member',
+              page: () => _SequenceTestProfile(
+                int.parse(Get.parameters['mid']!),
+                disposed.add,
+                Get.arguments as FollowCategoryProfileSequence,
+              ),
+            ),
+          ],
+        ),
+      );
+      await tester.tap(find.text('待分类列表'));
+      await tester.pumpAndSettle();
+      for (final current in [10, 11]) {
+        await tester.tap(find.text('UP $current'));
+        await tester.pumpAndSettle();
+        expect(disposed, contains(current));
+        expect(
+          Get.isRegistered<_SequenceTestController>(
+            tag: 'test-profile-$current',
+          ),
+          isFalse,
+        );
+        expect(find.text('UP ${current + 1}'), findsOneWidget);
+      }
+      Get.back<void>();
+      await tester.pumpAndSettle();
+      expect(disposed, [10, 11, 12]);
+      expect(find.text('待分类列表'), findsOneWidget);
+    },
+  );
+
+  testWidgets('picker selects branches and leaves independently of folding', (
+    tester,
+  ) async {
+    final selected = <int>{};
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) => FollowCategoryCanvas(
+              data: data,
+              focus: null,
+              selectedCategoryIds: selected,
+              onToggleMembership: (id) => setState(() {
+                if (!selected.add(id)) selected.remove(id);
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('科技'));
+    await tester.pumpAndSettle();
+    expect(selected, {1});
+    expect(_node(3), findsOneWidget);
+    await tester.tap(find.byTooltip('折叠科技'));
+    await tester.pumpAndSettle();
+    expect(selected, {1});
+    expect(_node(3), findsNothing);
+    await tester.tap(find.byTooltip('展开科技'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开源'));
+    await tester.pumpAndSettle();
+    expect(selected, {1, 3});
+    await tester.tap(find.text('科技'));
+    await tester.pumpAndSettle();
+    expect(selected, {3});
   });
 
   testWidgets('focusing third-level membership unfolds ancestors without modifying data', (tester) async {
