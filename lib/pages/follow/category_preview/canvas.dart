@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:PiliPlus/models/user/up_categories.dart';
 import 'package:PiliPlus/pages/follow/category_preview/camera.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:graphview/GraphView.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,7 +21,17 @@ class _Layout {
     }
 
     visit(data.categories, const []);
-    final expanded = visible(const {});
+    final vertices = {
+      _root: Node.Id(_root),
+      for (final id in nodes.keys) id: Node.Id(id)..size = _tile,
+    };
+    final expanded = Graph()
+      ..isTree = true
+      ..addNodes(vertices.values.toList())
+      ..addEdges([
+        for (final id in nodes.keys)
+          Edge(vertices[ancestors[id]!.lastOrNull ?? _root]!, vertices[id]!),
+      ]);
     BuchheimWalkerAlgorithm(_config, null).run(expanded, 0, 0);
     final real = expanded.nodes.where((node) => node.key!.value != _root);
     final left = real.map((node) => node.x).reduce(math.min);
@@ -30,10 +41,9 @@ class _Layout {
     size = Size(right - left + 2 * _padding, bottom - top + 2 * _padding);
     final shift = Offset(_padding - left, _padding - top);
     positions = {
-      _root: Offset.zero,
-      for (final node in real) node.key!.value as int: node.position + shift,
+      for (final node in real)
+        node.key!.value as int: (node.position + shift) & _tile,
     };
-    algorithm = _FixedLayout(size, positions, _config);
   }
 
   final nodes = <int, UpCategory>{};
@@ -45,69 +55,56 @@ class _Layout {
     subtreeSeparation: 24,
   );
   late final Size size;
-  late final Map<int, Offset> positions;
-  late final _FixedLayout algorithm;
-
-  Graph visible(Set<int> collapsed) {
-    final vertices = {
-      _root: Node.Id(_root),
-      for (final id in nodes.keys)
-        if (!ancestors[id]!.any(collapsed.contains))
-          id: Node.Id(id)..size = _tile,
-    };
-    return Graph()
-      ..isTree = true
-      ..addNodes(vertices.values.toList())
-      ..addEdges([
-        for (final id in vertices.keys)
-          if (id != _root)
-            Edge(vertices[ancestors[id]!.lastOrNull ?? _root]!, vertices[id]!),
-      ]);
-  }
+  late final Map<int, Rect> positions;
 }
 
-class _FixedLayout extends Algorithm {
-  _FixedLayout(this.size, this.positions, BuchheimWalkerConfiguration config)
-    : edges = _Edges(config) {
-    renderer = edges;
-  }
+typedef CategoryTreeLink = ({
+  int parentId,
+  int childId,
+  Offset start,
+  Offset end,
+  bool highlighted,
+});
 
-  final Size size;
-  final Map<int, Offset> positions;
-  final _Edges edges;
+/// Links use the exact same scene-space rectangles as the positioned tiles.
+class CategoryTreeLinkPainter extends CustomPainter {
+  const CategoryTreeLinkPainter({
+    required this.links,
+    required this.color,
+    required this.highlightColor,
+  });
+
+  final List<CategoryTreeLink> links;
+  final Color color;
+  final Color highlightColor;
 
   @override
-  Size run(Graph? graph, double shiftX, double shiftY) {
-    for (final node in graph?.nodes ?? const <Node>[]) {
-      node.position = positions[node.key!.value]! + Offset(shiftX, shiftY);
+  void paint(Canvas canvas, Size size) {
+    final brush = Paint()..style = PaintingStyle.stroke;
+    for (final highlighted in const [false, true]) {
+      brush
+        ..color = highlighted ? highlightColor : color
+        ..strokeWidth = highlighted ? 2.4 : 1.6;
+      for (final link in links) {
+        if (link.highlighted != highlighted) continue;
+        final start = link.start;
+        final end = link.end;
+        final middle = (start.dx + end.dx) / 2;
+        canvas.drawPath(
+          Path()
+            ..moveTo(start.dx, start.dy)
+            ..cubicTo(middle, start.dy, middle, end.dy, end.dx, end.dy),
+          brush,
+        );
+      }
     }
-    return size;
   }
 
   @override
-  void init(Graph? graph) {}
-
-  @override
-  void setDimensions(double width, double height) {}
-}
-
-class _Edges extends TreeEdgeRenderer {
-  _Edges(super.configuration);
-
-  final accent = Paint()..strokeWidth = 2.4;
-  Set<int> path = const {};
-
-  @override
-  void renderEdge(Canvas canvas, Edge edge, Paint paint) {
-    // GraphView discovers visible nodes through edges. Keep the virtual root
-    // links for otherwise disconnected top-level categories, but never paint them.
-    if (edge.source.key!.value == _root) return;
-    super.renderEdge(
-      canvas,
-      edge,
-      path.contains(edge.destination.key!.value) ? accent : paint,
-    );
-  }
+  bool shouldRepaint(CategoryTreeLinkPainter oldDelegate) =>
+      color != oldDelegate.color ||
+      highlightColor != oldDelegate.highlightColor ||
+      !listEquals(links, oldDelegate.links);
 }
 
 /// Owns the viewport; persistent edits are handled by the page.
@@ -133,7 +130,6 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
   final _transform = TransformationController();
   final _collapsed = <int>{};
   _Layout? _layout;
-  Graph? _graph;
   CameraBounds? _bounds;
   int? _highlight;
   int? _pendingFocus;
@@ -161,7 +157,6 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
   void _loadTree() {
     _layout = widget.data.categories.isEmpty ? null : _Layout(widget.data);
     _collapsed.retainWhere((id) => _layout?.nodes.containsKey(id) ?? false);
-    _graph = _layout?.visible(_collapsed);
     _bounds = null;
     _highlight = null;
     _pendingFocus = null;
@@ -172,7 +167,6 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
     _highlight = id;
     _pendingFocus = id;
     _collapsed.removeAll(_layout!.ancestors[id]!);
-    _graph = _layout!.visible(_collapsed);
   }
 
   Camera get _camera {
@@ -225,8 +219,8 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
         if (!mounted || _bounds != bounds) return;
         final id = _pendingFocus;
         _pendingFocus = null;
-        if (layout.positions[id] case final position?) {
-          final center = position + _tile.center(Offset.zero);
+        if (layout.positions[id] case final tile?) {
+          final center = tile.center;
           _apply(bounds.focus(center.dx, center.dy, math.max(1.0, old.scale)));
         } else if (resized) {
           _apply(previous == null
@@ -242,7 +236,6 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
     setState(() {
       _pendingFocus = null;
       _collapsed.clear();
-      _graph = _layout!.visible(_collapsed);
     });
     if (_bounds case final bounds?) _apply(bounds.overview);
   }
@@ -256,10 +249,8 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
     _apply(bounds.focus(center.dx, center.dy, _camera.scale * factor));
   }
 
-  Widget _node(BuildContext context, Node vertex) {
-    final id = vertex.key!.value as int;
-    final node = _layout!.nodes[id];
-    if (node == null) return const SizedBox.shrink();
+  Widget _node(BuildContext context, UpCategory node) {
+    final id = node.id;
     final colors = ColorScheme.of(context);
     final selected = _highlight == id;
     final ancestor = _layout!.ancestors[_highlight]?.contains(id) ?? false;
@@ -292,7 +283,6 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
             _highlight = id;
             if (hasChildren) {
               if (!_collapsed.add(id)) _collapsed.remove(id);
-              _graph = _layout!.visible(_collapsed);
             }
           }),
           child: Padding(
@@ -351,10 +341,25 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
         ),
       );
     }
-    final id = _highlight;
-    layout.algorithm.edges
-      ..path = id == null ? const {} : {...layout.ancestors[id]!, id}
-      ..accent.color = colors.primary;
+    final visible = [
+      for (final id in layout.nodes.keys)
+        if (!layout.ancestors[id]!.any(_collapsed.contains)) id,
+    ];
+    final focusedId = _highlight;
+    final highlightedPath = focusedId == null
+        ? const <int>{}
+        : {...layout.ancestors[focusedId]!, focusedId};
+    final links = [
+      for (final childId in visible)
+        if (layout.ancestors[childId]!.lastOrNull case final parentId?)
+          (
+            parentId: parentId,
+            childId: childId,
+            start: layout.positions[parentId]!.centerRight,
+            end: layout.positions[childId]!.centerLeft,
+            highlighted: highlightedPath.contains(childId),
+          ),
+    ];
     return Column(
       children: [
         Wrap(
@@ -399,14 +404,29 @@ class _FollowCategoryCanvasState extends State<FollowCategoryCanvas> {
                   transformationController: _transform,
                   child: SizedBox.fromSize(
                     size: layout.size,
-                    child: GraphView(
-                      graph: _graph!,
-                      algorithm: layout.algorithm,
-                      animated: false,
-                      paint: Paint()
-                        ..color = colors.outline
-                        ..strokeWidth = 1.6,
-                      builder: (node) => _node(context, node),
+                    child: RepaintBoundary(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: IgnorePointer(
+                              child: CustomPaint(
+                                key: const ValueKey('follow-category-links'),
+                                painter: CategoryTreeLinkPainter(
+                                  links: links,
+                                  color: colors.outline,
+                                  highlightColor: colors.primary,
+                                ),
+                              ),
+                            ),
+                          ),
+                          for (final id in visible)
+                            Positioned.fromRect(
+                              key: ValueKey(id),
+                              rect: layout.positions[id]!,
+                              child: _node(context, layout.nodes[id]!),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

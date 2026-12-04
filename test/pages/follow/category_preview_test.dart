@@ -2,8 +2,40 @@ import 'package:PiliPlus/models/user/up_categories.dart';
 import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:graphview/GraphView.dart';
 import 'package:material_ui/material_ui.dart';
+
+final _links = find.byKey(const ValueKey('follow-category-links'));
+
+Finder _node(int id) => find.byKey(ValueKey('follow-category-node-$id'));
+
+CategoryTreeLinkPainter _painter(WidgetTester tester) =>
+    tester.widget<CustomPaint>(_links).painter! as CategoryTreeLinkPainter;
+
+void _expectAttachedLinks(
+  WidgetTester tester,
+  List<(int, int)> pairs,
+  List<(int, int)> highlighted,
+) {
+  final links = _painter(tester).links;
+  expect(links.map((link) => (link.parentId, link.childId)), pairs);
+  expect(
+    links
+        .where((link) => link.highlighted)
+        .map((link) => (link.parentId, link.childId)),
+    highlighted,
+  );
+  final frame = tester.getRect(_links);
+  final scale = frame.width / tester.getSize(_links).width;
+  void expectAnchor(Offset offset, Offset expected) {
+    final projected = frame.topLeft + offset * scale;
+    expect(projected.dx, closeTo(expected.dx, 0.01));
+    expect(projected.dy, closeTo(expected.dy, 0.01));
+  }
+  for (final link in links) {
+    expectAnchor(link.start, tester.getRect(_node(link.parentId)).centerRight);
+    expectAnchor(link.end, tester.getRect(_node(link.childId)).centerLeft);
+  }
+}
 
 void main() {
   final data = const UpCategories.empty()
@@ -103,18 +135,58 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final graph = tester.widget<GraphView>(find.byType(GraphView));
-    final renderer = graph.algorithm.renderer!;
-    final rootLinks = graph.graph.edges.where((edge) => edge.source.key!.value == 0);
-    expect(rootLinks.map((edge) => edge.destination.key!.value), [1, 4]);
-    for (final edge in rootLinks) {
-      expect((Canvas canvas) => renderer.renderEdge(canvas, edge, graph.paint!), paintsNothing);
-    }
-    final realLink = graph.graph.edges.firstWhere((edge) => edge.source.key!.value == 1);
-    expect((Canvas canvas) => renderer.renderEdge(canvas, realLink, graph.paint!), paints..path());
-    final line = graph.paint!.color.computeLuminance();
+    final painter = _painter(tester);
+    _expectAttachedLinks(tester, [(1, 2), (2, 3)], []);
+    expect(
+      (Canvas canvas) => painter.paint(canvas, tester.getSize(_links)),
+      paints..path()..path(),
+    );
+    final line = painter.color.computeLuminance();
     final background = scheme.surfaceContainerLow.computeLuminance();
     expect((line + 0.05) / (background + 0.05), greaterThanOrEqualTo(3));
+  });
+
+  testWidgets('links stay on the right tiles after edits, collapse, focus and full view', (tester) async {
+    final tree = const UpCategories.empty()
+        .create('ACG')
+        .create('游戏')
+        .create('电影')
+        .create('漫画', parentId: 1)
+        .create('动漫', parentId: 1)
+        .create('里', parentId: 4)
+        .create('表', parentId: 5);
+
+    Future<void> render(UpCategories categories, {({int id, int request})? focus}) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: FollowCategoryCanvas(data: categories, focus: focus),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    const all = [(1, 4), (4, 6), (1, 5), (5, 7)];
+    await render(tree);
+    _expectAttachedLinks(tester, all, []);
+    await tester.tap(_node(4));
+    await tester.pumpAndSettle();
+    expect(_node(6), findsNothing);
+    await render(tree, focus: (id: 7, request: 1));
+    _expectAttachedLinks(tester, [(1, 4), (1, 5), (5, 7)], [(1, 5), (5, 7)]);
+    await tester.tap(find.text('查看全图'));
+    await tester.pumpAndSettle();
+    _expectAttachedLinks(tester, all, [(1, 5), (5, 7)]);
+
+    final edited = tree.insertSibling(4, '新子类').dissolve(4);
+    await render(edited, focus: (id: 7, request: 2));
+    expect(_node(4), findsNothing);
+    _expectAttachedLinks(
+      tester,
+      [(1, 6), (1, 8), (1, 5), (5, 7)],
+      [(1, 5), (5, 7)],
+    );
   });
 
   testWidgets('an empty new root is shown with focus and after viewing the full tree', (tester) async {
