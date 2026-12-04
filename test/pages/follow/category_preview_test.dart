@@ -174,10 +174,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(_node(6), findsNothing);
     await render(tree, focus: (id: 7, request: 1));
-    _expectAttachedLinks(tester, [(1, 4), (1, 5), (5, 7)], [(1, 5), (5, 7)]);
+    const folded = [(1, 4), (1, 5), (5, 7)];
+    const highlight = [(1, 5), (5, 7)];
+    _expectAttachedLinks(tester, folded, highlight);
+    final widthBeforeZoom = tester.getRect(_links).width;
+    await tester.tap(find.byTooltip('放大'));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(_links).width, greaterThan(widthBeforeZoom));
+    _expectAttachedLinks(tester, folded, highlight);
     await tester.tap(find.text('查看全图'));
     await tester.pumpAndSettle();
-    _expectAttachedLinks(tester, all, [(1, 5), (5, 7)]);
+    _expectAttachedLinks(tester, all, highlight);
 
     final edited = tree.insertSibling(4, '新子类').dissolve(4);
     await render(edited, focus: (id: 7, request: 2));
@@ -185,7 +192,7 @@ void main() {
     _expectAttachedLinks(
       tester,
       [(1, 6), (1, 8), (1, 5), (5, 7)],
-      [(1, 5), (5, 7)],
+      highlight,
     );
   });
 
