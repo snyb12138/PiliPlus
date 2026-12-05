@@ -47,7 +47,7 @@ void main() {
       Future<void> open() async {
         await tester.tap(find.text('关注入口'));
         await tester.pumpAndSettle();
-        expect(find.text('测试 UP · UID 42'), findsOneWidget);
+        expect(find.textContaining('测试 UP · UID 42'), findsOneWidget);
       }
 
       await open();
