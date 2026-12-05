@@ -843,6 +843,7 @@ class _UgcIntroPanelState extends State<UgcIntroPanel> {
                           onTap: () => RequestUtils.actionRelationMod(
                             context: context,
                             mid: item.mid,
+                            name: item.name,
                             isFollow: false,
                             afterMod: (val) =>
                                 introController.staffRelations['${item.mid}'] =

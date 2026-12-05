@@ -9,6 +9,7 @@ import 'package:PiliPlus/pages/follow/category_preview/canvas.dart';
 import 'package:PiliPlus/pages/follow/category_preview/grouping.dart';
 import 'package:PiliPlus/pages/follow/category_preview/members.dart';
 import 'package:PiliPlus/pages/follow/category_preview/profile_sequence.dart';
+import 'package:PiliPlus/pages/video_purify/up_categories_page.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/up_category_store.dart';
@@ -36,6 +37,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   int _request = 0;
   Future<void>? _loading;
   bool _atEnd = false, _saving = false;
+  bool _transferring = false;
   bool _retryRefresh = false;
   String? _error;
   ({int id, int request})? _focus;
@@ -133,6 +135,20 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   }
 
   void _profile(int mid) => Get.toNamed('/member?mid=$mid');
+
+  Future<void> _transfer({required bool importing}) async {
+    if (_transferring) return;
+    setState(() => _transferring = true);
+    try {
+      if (importing) {
+        await importUpCategories(context);
+      } else {
+        await exportUpCategories(context);
+      }
+    } finally {
+      if (mounted) setState(() => _transferring = false);
+    }
+  }
 
   Future<int?> _nextProfile(int currentMid) async {
     int? next() => nextUnclassifiedFollow(
@@ -416,7 +432,22 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('关注分类树 · 编辑测试')),
+    appBar: AppBar(
+      title: const Text('关注分类树 · 编辑测试'),
+      actions: [
+        if (_isOwner)
+          PopupMenuButton<bool>(
+            tooltip: '分类导入和导出',
+            icon: const Icon(Icons.import_export),
+            enabled: !_transferring && !_saving,
+            onSelected: (importing) => unawaited(_transfer(importing: importing)),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: true, child: Text('导入分类')),
+              PopupMenuItem(value: false, child: Text('导出分类')),
+            ],
+          ),
+      ],
+    ),
     body: SafeArea(
       child: !_isOwner
           ? const Center(child: Text('请使用当前登录账号查看自己的关注'))

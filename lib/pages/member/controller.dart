@@ -259,6 +259,7 @@ class MemberController extends CommonDataController<SpaceData, SpaceData?>
       RequestUtils.actionRelationMod(
         context: context,
         mid: mid,
+        name: username,
         isFollow: isFollow,
         afterMod: (attribute) => relation.value = attribute,
       );

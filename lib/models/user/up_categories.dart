@@ -170,7 +170,8 @@ class UpCategories {
   UpCategories dissolve(int id) => _replaceCategory(id, (node, siblings) {
     for (final child in node.children) {
       if (siblings.any(
-        (peer) => peer.id != id &&
+        (peer) =>
+            peer.id != id &&
             peer.name.toLowerCase() == child.name.toLowerCase(),
       )) {
         throw FormatException('提升后会出现同名分类「${child.name}」，请先重命名');
@@ -312,12 +313,159 @@ class UpCategories {
     );
   }
 
+  /// A checked node includes its subtree. Unchecked ancestors keep only paths.
+  List<UpCategory> selectedBranches(Set<int> categoryIds) {
+    List<UpCategory> select(List<UpCategory> nodes) {
+      final result = <UpCategory>[];
+      for (final node in nodes) {
+        if (categoryIds.contains(node.id)) {
+          result.add(node);
+        } else {
+          final children = select(node.children);
+          if (children.isNotEmpty) {
+            result.add(node._copyWith(members: const [], children: children));
+          }
+        }
+      }
+      return List.unmodifiable(result);
+    }
+
+    return select(categories);
+  }
+
+  Set<int> selectedMemberIds(Set<int> categoryIds) => {
+    for (final category in _walk(selectedBranches(categoryIds)))
+      for (final member in category.members) member.mid,
+  };
+
+  /// Read portable lists (including the original flat format). File IDs and
+  /// block flags are deliberately ignored; import only handles classifications.
+  factory UpCategories.decodeExport(String text) {
+    final file = jsonDecode(text);
+    if (file is! Map<String, dynamic> ||
+        file['format'] != 'piliplus-up-categories' ||
+        (file['version'] != 1 && file['version'] != 2) ||
+        file['categories'] is! List) {
+      throw const FormatException('不是受支持的 UP 主分类名单');
+    }
+
+    var nextId = 1;
+    List<UpCategory> decode(List items, int depth) {
+      if (items.isNotEmpty && depth > maxDepth) {
+        throw const FormatException('名单超过三级分类');
+      }
+      final result = <UpCategory>[];
+      for (final item in items) {
+        if (item is! Map<String, dynamic> ||
+            item['name'] is! String ||
+            item['members'] is! List ||
+            (item['children'] != null && item['children'] is! List)) {
+          throw const FormatException('分类数据格式不正确');
+        }
+        final name = normalizeName(item['name'] as String);
+        if (name == null) throw const FormatException('名单中有无效分类名');
+        final members = <int, UpCategoryMember>{};
+        for (final entry in item['members'] as List) {
+          if (entry is! Map<String, dynamic>) {
+            throw const FormatException('名单中有无效 UP 主');
+          }
+          final mid = switch (entry['mid']) {
+            final int value => value,
+            final String value => int.tryParse(value),
+            _ => null,
+          };
+          final label = entry['name'];
+          if (mid == null || mid <= 0 || (label != null && label is! String)) {
+            throw const FormatException('名单中有无效 UP 主');
+          }
+          final trimmed = (label as String?)?.trim();
+          if (members[mid]?.name == null) {
+            members[mid] = (
+              mid: mid,
+              name: trimmed?.isEmpty == true ? null : trimmed,
+            );
+          }
+        }
+        final id = nextId++;
+        result.add(
+          UpCategory._(
+            id,
+            name,
+            List.unmodifiable(members.values),
+            decode(item['children'] as List? ?? const [], depth + 1),
+          ),
+        );
+      }
+      return List.unmodifiable(result);
+    }
+
+    final roots = decode(file['categories'] as List, 1);
+    return UpCategories._(roots, nextId);
+  }
+
+  UpCategories importBranches(
+    UpCategories source,
+    Set<int> categoryIds, {
+    required bool merge,
+  }) {
+    var nextId = _nextId;
+    List<UpCategory> joinTree(
+      List<UpCategory> local,
+      List<UpCategory> incoming,
+    ) {
+      if (incoming.isEmpty) return local;
+      final result = [...local];
+      final index = {
+        for (var i = 0; i < result.length; i++) result[i].name.toLowerCase(): i,
+      };
+      for (final node in incoming) {
+        final match = index[node.name.toLowerCase()];
+        if (merge && match != null) {
+          final old = result[match];
+          final members = {for (final entry in old.members) entry.mid: entry};
+          for (final entry in node.members) {
+            // Don't replace a display name already present in the local list.
+            if (members[entry.mid]?.name == null) members[entry.mid] = entry;
+          }
+          result[match] = old._copyWith(
+            members: List.unmodifiable(members.values),
+            children: joinTree(old.children, node.children),
+          );
+        } else {
+          var name = node.name;
+          for (var n = 1; index.containsKey(name.toLowerCase()); n++) {
+            final suffix = n == 1 ? '（导入）' : '（导入 $n）';
+            final prefix = String.fromCharCodes(
+              node.name.runes.take(60 - suffix.runes.length),
+            );
+            name = '$prefix$suffix';
+          }
+          final id = nextId++;
+          index[name.toLowerCase()] = result.length;
+          result.add(
+            UpCategory._(
+              id,
+              name,
+              node.members,
+              joinTree(const [], node.children),
+            ),
+          );
+        }
+      }
+      return List.unmodifiable(result);
+    }
+
+    final roots = joinTree(categories, source.selectedBranches(categoryIds));
+    return UpCategories._(roots, nextId);
+  }
+
   /// The public file contains only selected categories and their UP profiles.
   String encodeExport({
     required Set<int> localBlocked,
     required Set<int>? onlineBlocked,
     required DateTime now,
     int? categoryId,
+    Set<int>? categoryIds,
   }) {
     Map<String, Object> encode(UpCategory node) => {
       'id': node.id,
@@ -333,27 +481,17 @@ class UpCategories {
       ],
       'children': node.children.map(encode).toList(),
     };
-    final path = categoryId == null ? null : pathTo(categoryId);
-    Map<String, Object> encodeBranch(List<UpCategory> path, int index) {
-      final node = path[index];
-      if (index == path.length - 1) return encode(node);
-      // Keep the path, but never export members outside the selected subtree.
-      return {
-        'id': node.id,
-        'name': node.name,
-        'members': const [],
-        'children': [encodeBranch(path, index + 1)],
-      };
-    }
+    final selection = categoryIds ?? (categoryId == null ? null : {categoryId});
 
     return const JsonEncoder.withIndent('  ').convert({
       'format': 'piliplus-up-categories',
       'version': 2,
       'exportedAt': now.toUtc().toIso8601String(),
       'blockScope': onlineBlocked == null ? 'local' : 'local-and-online',
-      'categories': categoryId == null
-          ? categories.map(encode).toList()
-          : [if (path != null) encodeBranch(path, 0)],
+      'categories':
+          (selection == null ? categories : selectedBranches(selection))
+              .map(encode)
+              .toList(),
     });
   }
 

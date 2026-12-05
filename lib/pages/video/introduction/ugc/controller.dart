@@ -495,6 +495,7 @@ class UgcIntroController extends CommonIntroController with ReloadMixin {
       RequestUtils.actionRelationMod(
         context: context,
         mid: mid,
+        name: videoDetail.owner?.name,
         isFollow: attr != 0,
         followStatus: followStatus.value,
         afterMod: (attribute) {

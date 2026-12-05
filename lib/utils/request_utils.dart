@@ -26,6 +26,7 @@ import 'package:PiliPlus/pages/fav_detail/controller.dart'
     show BaseFavController;
 import 'package:PiliPlus/pages/group_panel/view.dart';
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
+import 'package:PiliPlus/pages/video_purify/up_categories_page.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
@@ -35,6 +36,7 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
+import 'package:PiliPlus/utils/up_category_store.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
@@ -43,6 +45,8 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract final class RequestUtils {
+  static final _pendingFollows = <(int, int)>{};
+
   static Future<void> syncHistoryStatus() async {
     final account = Accounts.history;
     if (!account.isLogin) {
@@ -135,22 +139,59 @@ abstract final class RequestUtils {
     required bool isFollow,
     required ValueChanged<int>? afterMod,
     RelationData? followStatus,
+    String? name,
   }) async {
     if (mid == null) {
       return;
     }
     feedBack();
     if (!isFollow) {
-      final res = await VideoHttp.relationMod(
-        mid: mid,
-        act: 1,
-        reSrc: 11,
-      );
-      if (res.isSuccess) {
-        SmartDialog.showToast('关注成功');
-        afterMod?.call(2);
-      } else {
-        res.toast();
+      final target = mid is int ? mid : int.tryParse(mid.toString());
+      if (target == null || target <= 0) return;
+      if (!Accounts.main.isLogin) {
+        SmartDialog.showToast('账号未登录');
+        return;
+      }
+      final owner = Accounts.main.mid;
+      final request = (owner, target);
+      if (!_pendingFollows.add(request)) return;
+      try {
+        final selection = await pickUpCategoriesForFollow(
+          context,
+          mid: target,
+          name: name,
+        );
+        if (selection == null || !context.mounted) return;
+        if (!Accounts.main.isLogin || Accounts.main.mid != owner) {
+          SmartDialog.showToast('登录账号已变更，请重新操作');
+          return;
+        }
+        final res = await VideoHttp.relationMod(mid: target, act: 1, reSrc: 11);
+        if (!res.isSuccess) {
+          res.toast();
+          return;
+        }
+        if (context.mounted) afterMod?.call(2);
+        if (selection.isEmpty) {
+          SmartDialog.showToast('关注成功');
+          return;
+        }
+        try {
+          await UpCategoryStore.update((state) {
+            final ids = selection.intersection(
+              state.nodes.map((e) => e.id).toSet(),
+            );
+            if (ids.isEmpty) throw const FormatException('分类已删除');
+            return state.assign(target, name, ids);
+          });
+          SmartDialog.showToast('关注并归类成功');
+        } catch (_) {
+          SmartDialog.showToast('已关注，分类未保存，可在 UP 主主页重新归类');
+        }
+      } catch (_) {
+        SmartDialog.showToast('关注失败，请重试');
+      } finally {
+        _pendingFollows.remove(request);
       }
     } else {
       if (followStatus?.tag == null) {

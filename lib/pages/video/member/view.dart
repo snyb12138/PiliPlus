@@ -364,6 +364,7 @@ class _HorizontalMemberPageState extends State<HorizontalMemberPage> {
                   RequestUtils.actionRelationMod(
                     context: context,
                     mid: widget.mid,
+                    name: memberInfoModel.name,
                     isFollow: memberInfoModel.isFollowed ?? false,
                     afterMod: (attribute) {
                       _controller
