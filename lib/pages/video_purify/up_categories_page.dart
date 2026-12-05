@@ -506,8 +506,9 @@ Future<_TransferSelection?> _selectTransferCategories(
                         (node) => selected.contains(node.id),
                       );
                       selected.clear();
-                      if (!all)
+                      if (!all) {
                         selected.addAll(data.categories.map((node) => node.id));
+                      }
                     }),
                     child: const Text('全选／清空'),
                   ),
