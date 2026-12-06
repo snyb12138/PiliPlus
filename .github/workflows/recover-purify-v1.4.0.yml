@@ -1,0 +1,78 @@
+name: Recover verified Purify v1.4.0 release
+
+on:
+  push:
+    branches: [release-recovery/purify-v1.4.0]
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency: release-purify-v1.4.0
+
+jobs:
+  recover:
+    if: github.repository == 'snyb12138/PiliPlus'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: purify-v1.4.0
+      BUILT_SHA: 9c8fb2614230f819b1e6a341a50196703a315807
+      SOURCE_RUN: '47598013411'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.BUILT_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify original builds and restore the five byte-identical assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin refs/heads/purify
+          git merge-base --is-ancestor "$BUILT_SHA" FETCH_HEAD
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" |
+            jq -e --arg sha "$BUILT_SHA" --arg tag "$RELEASE_TAG" \
+              '.head_sha == $sha and .head_branch == $tag and .event == "push" and .status == "completed"'
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/attempts/1/jobs" |
+            jq -e '
+              any(.jobs[]; .id == 145919472643 and .conclusion == "success"
+                and any(.steps[]; .name == "Verify signed Purify release APKs" and .conclusion == "success"))
+              and any(.jobs[]; .id == 145919472791 and .conclusion == "success")'
+          mkdir release-assets
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" > run-artifacts.json
+          while read -r id digest name; do
+            jq -e --argjson id "$id" --arg digest "sha256:$digest" --arg name "$name" \
+              'any(.artifacts[]; .id == $id and .name == $name and .digest == $digest and .expired == false)' run-artifacts.json
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "release-assets/$name"
+            printf '%s  %s\n' "$digest" "release-assets/$name" | sha256sum --check --strict
+          done <<'ARTIFACTS'
+          15965689931 fb774a345ffd1a5d62e4120617616427ab46fc2239e245acd105db4f26f49042 PiliPlus-Purify_android_1.4.0-9c8fb2614+5809_arm64-v8a.apk
+          15965749664 65b3413a7ee06b82b1a6246591bf154998440c24e00caf969f44127f9c6b1e15 PiliPlus-Purify_android_1.4.0-9c8fb2614+5809_armeabi-v7a.apk
+          15965954046 962af35d83bf1291b807d7f07506de1fba7c32ef93b3577c8d04a653591e5dff PiliPlus-Purify_android_1.4.0-9c8fb2614+5809_x86_64.apk
+          15966143022 e62b96b97fec501c10ad9c69b88f0fa0408ba5fb800c64d60ae1fadefec804ae PiliPlus-Purify_windows_1.4.0+5809_x64_setup.exe
+          15966242738 1a3f31a6ef97f229ab98915cddfab87a9fbf9e1956d8fb6652daed40547b5b5e PiliPlus-Purify_windows_1.4.0+5809_x64_portable.zip
+          ARTIFACTS
+          unzip -tq release-assets/*_portable.zip
+      - name: Publish the original build as the official release
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin refs/heads/purify
+          git merge-base --is-ancestor "$BUILT_SHA" FETCH_HEAD
+          [[ -z "$(git ls-remote origin "refs/tags/$RELEASE_TAG")" ]]
+          gh api --paginate "repos/$GH_REPO/releases" |
+            jq -se --arg tag "$RELEASE_TAG" 'add | all(.[]; .tag_name != $tag)'
+          assets=(release-assets/*)
+          [[ ${#assets[@]} -eq 5 ]]
+          awk -v title="## $RELEASE_TAG" '$0 == title {show=1; next} /^## / && show {exit} show' CHANGELOG_PURIFY.md > release-notes.md
+          [[ -s release-notes.md ]]
+          gh release create "$RELEASE_TAG" "${assets[@]}" --target "$BUILT_SHA" \
+            --title "$RELEASE_TAG" --notes-file release-notes.md --draft
+          gh api --paginate "repos/$GH_REPO/releases" |
+            jq -se --arg tag "$RELEASE_TAG" --arg sha "$BUILT_SHA" \
+              'add | any(.[]; .tag_name == $tag and .target_commitish == $sha and .draft
+                and (.assets | length) == 5 and all(.assets[]; .state == "uploaded" and .size > 0))'
+          gh release edit "$RELEASE_TAG" --draft=false --latest

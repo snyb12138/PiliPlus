@@ -280,6 +280,8 @@ jobs:
               with:
                   path: release-assets
                   merge-multiple: true
+                  # The Windows portable artifact is already the release ZIP.
+                  skip-decompress: true
             - name: Verify release commit and publish completed assets
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -287,6 +289,7 @@ jobs:
               shell: bash
               run: |
                   set -euo pipefail
+                  trap 'echo "::error::Release validation or publishing failed at line $LINENO"' ERR
                   [[ "$RELEASE_TAG" =~ ^purify-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
                   git fetch --no-tags origin refs/heads/purify
                   [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
@@ -295,14 +298,23 @@ jobs:
                   assets=()
                   for abi in arm64-v8a armeabi-v7a x86_64; do
                     matches=(release-assets/PiliPlus-Purify_android_"${version}-"*_"${abi}.apk")
-                    (( ${#matches[@]} == 1 ))
+                    if (( ${#matches[@]} != 1 )); then
+                      echo "::error::Expected one Android $abi APK, found ${#matches[@]}"
+                      exit 1
+                    fi
                     [[ -s "${matches[0]}" ]]
                     assets+=("${matches[0]}")
                   done
                   for package in portable.zip setup.exe; do
                     matches=(release-assets/PiliPlus-Purify_windows_"${version}+"*_x64_"${package}")
-                    (( ${#matches[@]} == 1 ))
+                    if (( ${#matches[@]} != 1 )); then
+                      echo "::error::Expected one Windows $package, found ${#matches[@]}"
+                      exit 1
+                    fi
                     [[ -s "${matches[0]}" ]]
+                    if [[ "$package" == portable.zip ]]; then
+                      unzip -tq "${matches[0]}"
+                    fi
                     assets+=("${matches[0]}")
                   done
                   awk -v title="## $RELEASE_TAG" '$0 == title {show=1; next} /^## / && show {exit} show' CHANGELOG_PURIFY.md > release-notes.md
