@@ -8,6 +8,11 @@ on:
         required: false
         default: ""
         type: string
+      publish:
+        description: "Publish Windows assets directly instead of handing them to the release job"
+        required: false
+        default: true
+        type: boolean
   workflow_dispatch:
 
 jobs:
@@ -61,7 +66,7 @@ jobs:
         shell: pwsh
 
       - name: Release
-        if: ${{ inputs.tag != '' }}
+        if: ${{ inputs.tag != '' && inputs.publish }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag }}

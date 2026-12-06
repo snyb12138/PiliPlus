@@ -106,7 +106,7 @@ class _FollowPageState extends State<FollowPage>
                   () => FollowCategoryPreviewPage(mid: _followController.mid),
                 ),
                 icon: const Icon(Icons.account_tree_outlined),
-                tooltip: '关注分类树（测试）',
+                tooltip: '关注分类树',
               ),
             IconButton(
               onPressed: () => RequestUtils.createFavTag(

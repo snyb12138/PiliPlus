@@ -433,7 +433,7 @@ class _FollowCategoryPreviewPageState extends State<FollowCategoryPreviewPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
-      title: const Text('关注分类树 · 编辑测试'),
+      title: const Text('关注分类树'),
       actions: [
         if (_isOwner)
           PopupMenuButton<bool>(

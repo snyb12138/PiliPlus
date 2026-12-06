@@ -154,6 +154,11 @@ jobs:
                     test/models/user/reply_purify_test.dart \
                     --no-pub
 
+            - name: Validate creator category tree and imports
+              run: |
+                  flutter analyze --no-pub lib/pages/follow/view.dart lib/pages/follow/category_preview lib/models/user/up_categories.dart lib/models/user/up_category_batch_follow.dart lib/pages/video_purify/up_categories_page.dart lib/pages/video_purify/category_batch_follow_dialog.dart test/pages/follow test/models/user/up_categories_cases.dart
+                  flutter test --no-pub test/pages/follow test/models/user/up_categories_test.dart
+
             - name: Write key
               if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
               run: |
@@ -184,6 +189,19 @@ jobs:
               if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
               run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --no-pub
 
+            - name: Verify signed Purify release APKs
+              if: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'purify-v') }}
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  test -s android/key.properties
+                  test -s android/app/key.jks
+                  apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+                  test -x "$apksigner"
+                  for abi in arm64-v8a armeabi-v7a x86_64; do
+                    "$apksigner" verify "build/app/outputs/flutter-apk/app-${abi}-release.apk"
+                  done
+
             - name: Flutter Build Dev Apk
               if: ${{ github.event_name == 'pull_request' }}
               run: |
@@ -198,7 +216,7 @@ jobs:
               shell: bash
 
             - name: Release
-              if: ${{ env.release_tag != '' }}
+              if: ${{ env.release_tag != '' && !(github.event_name == 'push' && startsWith(github.ref_name, 'purify-v')) }}
               uses: softprops/action-gh-release@v3
               with:
                   tag_name: ${{ env.release_tag }}
@@ -247,6 +265,50 @@ jobs:
         permissions: write-all
         with:
             tag: ${{ (github.event_name == 'push' && startsWith(github.ref_name, 'purify-v') && github.ref_name) || (github.event_name == 'workflow_dispatch' && github.event.inputs.tag || '') }}
+            publish: ${{ !(github.event_name == 'push' && startsWith(github.ref_name, 'purify-v')) }}
+
+    publish_purify:
+        name: Publish verified Android and Windows release
+        if: ${{ github.event_name == 'push' && startsWith(github.ref_name, 'purify-v') }}
+        needs: [android, win_x64]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@v7
+            - uses: actions/download-artifact@v8
+              with:
+                  path: release-assets
+                  merge-multiple: true
+            - name: Verify release commit and publish completed assets
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  RELEASE_TAG: ${{ github.ref_name }}
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  [[ "$RELEASE_TAG" =~ ^purify-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+                  git fetch --no-tags origin refs/heads/purify
+                  [[ "$(git rev-parse FETCH_HEAD)" == "$GITHUB_SHA" ]]
+                  shopt -s nullglob
+                  version="${RELEASE_TAG#purify-v}"
+                  assets=()
+                  for abi in arm64-v8a armeabi-v7a x86_64; do
+                    matches=(release-assets/PiliPlus-Purify_android_"${version}-"*_"${abi}.apk")
+                    (( ${#matches[@]} == 1 ))
+                    [[ -s "${matches[0]}" ]]
+                    assets+=("${matches[0]}")
+                  done
+                  for package in portable.zip setup.exe; do
+                    matches=(release-assets/PiliPlus-Purify_windows_"${version}+"*_x64_"${package}")
+                    (( ${#matches[@]} == 1 ))
+                    [[ -s "${matches[0]}" ]]
+                    assets+=("${matches[0]}")
+                  done
+                  awk -v title="## $RELEASE_TAG" '$0 == title {show=1; next} /^## / && show {exit} show' CHANGELOG_PURIFY.md > release-notes.md
+                  [[ -s release-notes.md ]]
+                  gh release create "$RELEASE_TAG" "${assets[@]}" --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes-file release-notes.md --draft
+                  gh release edit "$RELEASE_TAG" --draft=false --latest
 
     linux_x64:
         if: ${{ github.event.inputs.build_linux_x64 == 'true' }}
